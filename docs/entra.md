@@ -29,9 +29,23 @@ here, or for a local mock (`scripts/mock-graph.ts`).
 
 1. **Entra ID › App registrations › New registration**. Name it e.g. `Alertmux`, single tenant, no redirect URI.
 2. Copy the **Application (client) ID** and **Directory (tenant) ID**.
-3. **API permissions › Add a permission › Microsoft Graph › Application permissions › `Mail.Send`**,
-   then **Grant admin consent**.
+3. Add the Graph `Mail.Send` **application** permission. The app's menu has **API permissions**, not
+   “Application permissions”; that choice appears partway through adding the permission:
+   1. Open the app under **App registrations** (not *Enterprise applications*) › **API permissions**.
+   2. Click **+ Add a permission** › **Microsoft Graph** (the large tile under *Microsoft APIs*).
+   3. Choose **Application permissions** (not *Delegated permissions*).
+   4. Search `Mail.Send`, expand **Mail**, tick **Mail.Send**, click **Add permissions**.
+   5. Click **Grant admin consent for <tenant>**. If it's greyed out, a Global Administrator or
+      Privileged Role Administrator has to do it.
+
+   The list should then show `Mail.Send`, Type **Application**, with a green check under Status.
    - Optional: `User.Read.All` (application). It's only used by the destination “Test” button to confirm a mailbox exists.
+
+   > **Not the same as SMTP OAuth.** Microsoft's guide *Authenticate an IMAP, POP or SMTP connection using
+   > OAuth* (used by Postfix/sasl-xoauth2 relays) grants **Office 365 Exchange Online › `SMTP.SendAsApp`**
+   > and mailbox `FullAccess`. Those do **not** allow Graph `sendMail`. An app set up only that way gets a
+   > token, but every send fails with `ErrorAccessDenied`. Add Graph `Mail.Send` as above, or the Exchange
+   > role assignment in step 3. The SMTP permissions can stay if another relay still uses them.
 4. **Certificates & secrets**, choose one:
    - **Client secret.** Copy the value (not the ID). Remember that it expires.
    - **Certificate.** Recommended, and often required by Gov tenant policy. Generate one:
@@ -92,3 +106,23 @@ from the app registration. The Exchange role assignment grants it for the scoped
   messages are refused at the SMTP stage with `552` when routed to Microsoft.
 - **Errors.** 429/5xx are retried (honoring `Retry-After`). 400/403/404 fail permanently, and the Graph error
   code and request-id are shown in the message log.
+
+## Troubleshooting
+
+**“Check access” passes but sending fails with `403 ErrorAccessDenied`.** Getting a token only proves the
+tenant, client ID and secret/certificate are right; it says nothing about what the app may do. Check:
+
+- **API permissions** lists **Microsoft Graph › `Mail.Send`** with Type **Application**. If it says
+  *Delegated*, remove it and add it again as an application permission.
+- **Admin consent** is granted (green check under Status).
+- The permissions aren't only the SMTP OAuth ones (`SMTP.SendAsApp`, mailbox `FullAccess`). Those don't
+  cover Graph; see the note in step 2.
+- If you use **RBAC for Applications**, the sending mailbox is in the scoped group, and the role
+  assignment is `Application Mail.Send`. Changes can take 30–60 minutes to apply.
+
+After changing permissions, use **Send a test message**: it requests a new token. Normal deliveries reuse a
+cached token for up to an hour.
+
+**`ErrorSendAsDenied`.** The `From:` header (or a `Sender:` header the device added) isn't the sending
+mailbox or one it has *Send As* rights on. Set *Send as mailbox* on the destination, or turn on *Rewrite the
+From header* in fixed-sender mode.
