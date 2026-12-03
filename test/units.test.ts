@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addEnvelopeBcc, retryAfterMs } from '../src/destinations/microsoft.ts';
 import { classifySmtpError } from '../src/destinations/google.ts';
-import { decodeWords, getHeader, parseHeaders, rewriteHeaders, splitMessage, summarize } from '../src/relay/mime.ts';
-import { applySenderRewrite, checkSender } from '../src/relay/policy.ts';
+import { decodeWords, findMalformedAddressHeader, getHeader, parseHeaders, rewriteHeaders, splitMessage, summarize } from '../src/relay/mime.ts';
+import { applySenderRewrite, checkSender, dropForeignSender, rewriteFrom } from '../src/relay/policy.ts';
 import { resolveDestinations } from '../src/relay/routing.ts';
 import { backoffMs } from '../src/relay/queue.ts';
 import { SecretBox, hashPassword, verifyPassword } from '../src/secrets.ts';
@@ -52,6 +52,31 @@ test('graph: envelope-only recipients become Bcc', () => {
   assert.equal(addEnvelopeBcc(MSG, ['bob@contoso.com']), MSG, 'unchanged when all recipients are in headers');
 });
 
+test('mime: malformed address headers are named, valid ones pass', () => {
+  const check = (h: string) => findMalformedAddressHeader(Buffer.from(`${h}\r\nSubject: x\r\n\r\nbody\r\n`));
+  for (const ok of [
+    'From: "Scanner" <scanner@contoso.com>',
+    'From: scanner@contoso.com (Lobby scanner)',
+    'To: "Smith, John" <j@contoso.com>, bob@contoso.com,',
+    'To: undisclosed-recipients:;',
+    'To: Team: a@contoso.com, b@contoso.com;, c@contoso.com',
+    'Reply-To: =?UTF-8?B?w4lxdWlwZQ==?= <ops@contoso.com>',
+  ]) assert.equal(check(ok), null, ok);
+
+  const cases: [string, RegExp][] = [
+    ['From: "alerts@contoso.com"', /^Malformed From header: "alerts@contoso.com" is a quoted name with no address/],
+    ['To: Smith, John <j@contoso.com>', /^Malformed To header: "Smith" is not an email address \(a display name with a comma/],
+    ['To: a@contoso.com; b@contoso.com', /^Malformed To header: it separates addresses with ";"/],
+    ['To: undisclosed-recipients', /"undisclosed-recipients" is not an email address/],
+    ['Cc: <bob>', /^Malformed Cc header: <bob> is not an email address/],
+    ['To: Ops <a@contoso.com', /without a matching ">"/],
+    ['To: ops@contoso.com <a@contoso.com>', /display name that must be in quotes/],
+    ['Sender: "Device"', /^Malformed Sender header: "Device" is a name with no address/],
+  ];
+  for (const [h, re] of cases) assert.match(check(h) ?? '', re, h);
+  assert.match(check('To: a@contoso.com; b@contoso.com')!, /\(To: a@contoso.com; b@contoso.com\)$/, 'quotes the header');
+});
+
 test('graph: Retry-After parsing', () => {
   assert.equal(retryAfterMs('5'), 5000);
   assert.equal(retryAfterMs(null), undefined);
@@ -79,6 +104,37 @@ test('sender policy', () => {
   const rewritten = parseHeaders(splitMessage(applySenderRewrite(fixed, MSG)).head);
   assert.equal(getHeader(rewritten, 'from'), 'noreply@contoso.com');
   assert.equal(getHeader(rewritten, 'reply-to'), '"Scanner" <scanner@contoso.com>');
+});
+
+test('rewriteFrom: exact address match, foreign Sender removed', () => {
+  const msg = (h: string) => Buffer.from(`${h}\r\nSubject: x\r\n\r\nbody\r\n`);
+  const heads = (b: Buffer) => parseHeaders(splitMessage(b).head);
+
+  // A From that only contains the address as a substring is still rewritten.
+  const sub = heads(rewriteFrom(msg('From: bob.noreply@contoso.com'), 'noreply@contoso.com'));
+  assert.equal(getHeader(sub, 'from'), 'noreply@contoso.com');
+  assert.equal(getHeader(sub, 'reply-to'), 'bob.noreply@contoso.com');
+
+  // Same mailbox (display name, other case) is left alone.
+  const same = msg('From: "Alerts" <NoReply@contoso.com>');
+  assert.equal(rewriteFrom(same, 'noreply@contoso.com'), same);
+
+  // A Sender naming another mailbox is dropped, with or without a From rewrite.
+  const withSender = heads(rewriteFrom(msg('From: scanner@contoso.com\r\nSender: device@contoso.com'), 'noreply@contoso.com'));
+  assert.equal(getHeader(withSender, 'sender'), '');
+  const fromOk = heads(rewriteFrom(msg('From: noreply@contoso.com\r\nSender: device@contoso.com'), 'noreply@contoso.com'));
+  assert.equal(getHeader(fromOk, 'sender'), '');
+  assert.equal(getHeader(fromOk, 'reply-to'), '');
+
+  // A matching Sender stays.
+  const own = msg('From: a@contoso.com\r\nSender: <a@contoso.com>');
+  assert.equal(dropForeignSender(own, 'a@contoso.com'), own);
+});
+
+test('rewriteFrom: a malformed original From is not copied to Reply-To', () => {
+  const out = parseHeaders(splitMessage(rewriteFrom(Buffer.from('From: "scanner@contoso.com"\r\n\r\nb\r\n'), 'noreply@contoso.com')).head);
+  assert.equal(getHeader(out, 'from'), 'noreply@contoso.com');
+  assert.equal(getHeader(out, 'reply-to'), '');
 });
 
 test('routing: fan-out, stop, default', () => {

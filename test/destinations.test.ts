@@ -134,6 +134,22 @@ test('microsoft: oversized messages fail permanently without calling Graph', asy
   assert.equal(calls.length, 0);
 });
 
+test('microsoft: malformed address headers fail permanently without calling Graph', async () => {
+  const { f, calls } = fakeFetch(() => tokenOk());
+  const d = new MicrosoftGraphDestination(record('microsoft-graph', { cloud: 'global', tenantId: 't', clientId: 'c', authMethod: 'secret' }, { clientSecret: 's' }), f);
+  const bad = Buffer.from('From: a@contoso.com\r\nTo: Smith, John <j@contoso.com>\r\nSubject: t\r\n\r\nhi\r\n');
+  const r = await d.deliver({ from: 'a@contoso.com', to: ['j@contoso.com'] }, bad);
+  assert.equal(r.kind, 'permanent');
+  assert.equal(r.code, 'header');
+  assert.match(r.detail, /^Malformed To header: "Smith" is not an email address/);
+  assert.equal(calls.length, 0);
+  assert.equal(d.checkMessage({ from: 'a@contoso.com', to: ['b@contoso.com'] }, MIME), null);
+
+  // With a send-as override the From is replaced, so a malformed original From no longer matters.
+  const over = new MicrosoftGraphDestination(record('microsoft-graph', { cloud: 'global', tenantId: 't', clientId: 'c', authMethod: 'secret', sendAs: 'alerts@contoso.com' }, { clientSecret: 's' }), f);
+  assert.equal(over.checkMessage({ from: 'x@contoso.com', to: ['b@contoso.com'] }, Buffer.from('From: "x@contoso.com"\r\nTo: b@contoso.com\r\n\r\nhi\r\n')), null);
+});
+
 test('microsoft: certificate credential sends a signed client assertion with thumbprint', async (t) => {
   let pem: { cert: string; key: string };
   try {

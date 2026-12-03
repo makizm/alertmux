@@ -22,6 +22,8 @@ export interface Destination {
   readonly record: DestinationRecord;
   /** Largest raw message this destination accepts, in bytes. */
   readonly maxMessageBytes: number;
+  /** Optional pre-check at SMTP accept time: why this destination would reject the message, or null. */
+  checkMessage?(envelope: Envelope, mime: Buffer): string | null;
   deliver(envelope: Envelope, mime: Buffer): Promise<DeliveryResult>;
   /** `address`: mailbox to check or send as. `to`: if set (mail destinations that support it), send a real test message there. */
   test(opts: { address?: string; to?: string }): Promise<TestResult>;

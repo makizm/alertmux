@@ -76,6 +76,11 @@ export class Relay {
     const received = `from ${m.helo || 'unknown'} ([${m.clientIp}]) by ${settings.smtp.hostname} with ESMTP id ${id}; ${new Date().toUTCString().replace('GMT', '+0000')}`;
     const body = Buffer.concat([Buffer.from(`Received: ${received}\r\n`), applySenderRewrite(settings.sender, m.raw)]);
 
+    for (const d of destinations) {
+      const problem = d!.checkMessage?.({ from: sender.sendAs, to: m.rcptTo }, body);
+      if (problem) return reject(550, `5.6.0 ${problem}`);
+    }
+
     this.#store.insertMessage({ ...base, sendAs: sender.sendAs, status: 'queued', destinations: destinations.map((d) => d!.record.id), lastError: null }, body);
     this.kick();
     return { ok: true, code: 250, message: `2.0.0 Ok: queued as ${id}`, id };

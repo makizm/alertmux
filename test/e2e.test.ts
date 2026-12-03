@@ -39,9 +39,11 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
   return { status: res.status, json, headers: res.headers };
 }
 
-function send(o: { from?: string; to: string[]; subject?: string; auth?: { user: string; pass: string } }) {
+function send(o: { from?: string; to: string[]; subject?: string; auth?: { user: string; pass: string }; raw?: string }) {
   const t = nodemailer.createTransport({ host: '127.0.0.1', port: SMTP_PORT, secure: false, ignoreTLS: true, auth: o.auth });
-  return t.sendMail({ from: o.from ?? 'scanner@contoso.com', to: o.to, subject: o.subject ?? 'e2e', text: 'hello' })
+  const from = o.from ?? 'scanner@contoso.com';
+  const mail = o.raw ? { envelope: { from, to: o.to }, raw: o.raw } : { from, to: o.to, subject: o.subject ?? 'e2e', text: 'hello' };
+  return t.sendMail(mail)
     .then((i) => ({ ok: true as const, response: i.response }))
     .catch((e) => ({ ok: false as const, code: e.responseCode as number, response: String(e.response ?? e.message) }));
 }
@@ -139,6 +141,17 @@ test('create a Microsoft destination (secret never returned) and deliver over SM
   assert.equal(detail.json.message.status, 'sent');
   assert.equal(detail.json.attempts[0].ok, true);
   assert.equal(detail.json.bodyStored, false, 'body deleted after send by default');
+});
+
+test('malformed address header → 550 naming the header, Graph never called', async () => {
+  const before = mock.sent.length;
+  const r = await send({ to: ['alice@contoso.com'], raw: 'From: "scanner@contoso.com"\r\nTo: alice@contoso.com\r\nSubject: bad\r\n\r\nhi\r\n' });
+  assert.equal(r.ok, false);
+  assert.equal((r as { code: number }).code, 550);
+  assert.match((r as { response: string }).response, /5\.6\.0 Malformed From header: "scanner@contoso.com" is a quoted name with no address/);
+  assert.equal(mock.sent.length, before);
+  const rejected = (await call('GET', '/api/messages?status=rejected')).json;
+  assert.ok(rejected.some((m: any) => /Malformed From header/.test(m.lastError ?? '')));
 });
 
 test('permanent (403) and throttled (429 → retries → failed) deliveries, then manual retry', async () => {

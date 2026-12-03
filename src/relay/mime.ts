@@ -78,9 +78,10 @@ export function summarize(raw: Buffer) {
 
 /**
  * Return a copy of the message with headers changed. `set` replaces every existing header of that name
- * (or adds it), `add` only adds when the header isn't present. Body bytes are untouched.
+ * (or adds it), `add` only adds when the header isn't present, `remove` drops every header of those names.
+ * Body bytes are untouched.
  */
-export function rewriteHeaders(raw: Buffer, changes: { set?: Record<string, string>; add?: Record<string, string> }): Buffer {
+export function rewriteHeaders(raw: Buffer, changes: { set?: Record<string, string>; add?: Record<string, string>; remove?: string[] }): Buffer {
   const { head, body, eol } = splitMessage(raw);
   const lines = head.split(/\r?\n/);
   // Drop the trailing empty lines (separator) and rebuild header units (header + continuation lines).
@@ -91,7 +92,8 @@ export function rewriteHeaders(raw: Buffer, changes: { set?: Record<string, stri
     else units.push([l]);
   }
   const nameOf = (u: string[]) => u[0]!.slice(0, Math.max(0, u[0]!.indexOf(':'))).trim().toLowerCase();
-  let kept = units;
+  const removed = new Set((changes.remove ?? []).map((n) => n.toLowerCase()));
+  let kept = units.filter((u) => !removed.has(nameOf(u)));
   const extra: string[] = [];
   for (const [name, value] of Object.entries(changes.set ?? {})) {
     kept = kept.filter((u) => nameOf(u) !== name.toLowerCase());
@@ -120,4 +122,104 @@ export function buildTextMessage(o: { from: string; to: string[]; subject: strin
   ].join('\r\n');
   const body = Buffer.from(o.text, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
   return Buffer.from(`${head}\r\n\r\n${body}\r\n`, 'utf8');
+}
+
+const ADDR_SPEC = /^[^@\s<>()",;:\\[\]]+@[^@\s<>()",;:\\[\]]+\.[^@\s<>()",;:\\[\]]+$/;
+
+/**
+ * Split an address-list header value at top-level separators, keeping quoted strings, comments and <...>
+ * intact. Returns the mailbox elements and any problem with the list syntax itself.
+ */
+function splitAddressList(value: string): { parts: string[]; problem?: string } {
+  const parts: string[] = [];
+  let cur = '';
+  let quote = false, angle = false, depth = 0, group = false;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]!;
+    if (quote) {
+      cur += c;
+      if (c === '\\' && i + 1 < value.length) cur += value[++i];
+      else if (c === '"') quote = false;
+      continue;
+    }
+    if (depth) {
+      cur += c;
+      if (c === '\\' && i + 1 < value.length) cur += value[++i];
+      else if (c === '(') depth++;
+      else if (c === ')') depth--;
+      continue;
+    }
+    if (c === '"') quote = true;
+    else if (c === '(') depth = 1;
+    else if (c === '<') { if (angle) return { parts, problem: 'has a "<" inside <...>' }; angle = true; }
+    else if (c === '>') { if (!angle) return { parts, problem: 'has a ">" without a matching "<"' }; angle = false; }
+    else if (!angle && c === ':' && !group) { group = true; cur = ''; continue; } // "name:" starts a group
+    else if (!angle && c === ';') {
+      if (!group) return { parts, problem: 'separates addresses with ";" (use ",")' };
+      group = false; parts.push(cur); cur = ''; continue;
+    } else if (!angle && c === ',') { parts.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  if (quote) return { parts, problem: 'has an unterminated quoted string' };
+  if (depth) return { parts, problem: 'has an unterminated (comment)' };
+  if (angle) return { parts, problem: 'has a "<" without a matching ">"' };
+  if (group) return { parts, problem: 'starts a group ("name:") that is not closed with ";"' };
+  parts.push(cur);
+  return { parts };
+}
+
+/** Why one mailbox element is not a valid address, or null when it is. */
+function mailboxProblem(raw: string): string | null {
+  const noComments = raw.replace(/\((?:\\.|[^()\\])*\)/g, ' ').trim();
+  const lt = noComments.indexOf('<');
+  if (lt !== -1) {
+    const addr = noComments.slice(lt + 1, noComments.indexOf('>')).trim();
+    const name = noComments.slice(0, lt).replace(/"(?:\\.|[^"\\])*"/g, '').trim();
+    if (noComments.slice(noComments.indexOf('>') + 1).trim()) return `"${raw.trim()}" has text after the <address>`;
+    if (!ADDR_SPEC.test(addr)) return `<${addr}> is not an email address`;
+    if (/[@<>[\]:;\\"]/.test(name)) return `"${raw.trim()}" has a display name that must be in quotes`;
+    return null;
+  }
+  if (/^"(?:\\.|[^"\\])*"$/.test(noComments)) {
+    const inner = noComments.slice(1, -1);
+    return ADDR_SPEC.test(inner)
+      ? `${noComments} is a quoted name with no address (write ${inner} or "Name" <${inner}>)`
+      : `${noComments} is a name with no address`;
+  }
+  if (!ADDR_SPEC.test(noComments)) {
+    return noComments.includes('@')
+      ? `"${noComments}" is not an email address`
+      : `"${noComments}" is not an email address (a display name with a comma must be in quotes)`;
+  }
+  return null;
+}
+
+/** Why an address-list header value is malformed, or null when it parses. */
+export function addressListProblem(value: string): string | null {
+  const { parts, problem } = splitAddressList(value);
+  if (problem) return `it ${problem}`;
+  for (const p of parts) {
+    if (!p.trim()) continue;
+    const why = mailboxProblem(p);
+    if (why) return why;
+  }
+  return null;
+}
+
+/** Headers that carry addresses Exchange Online / Graph parses from the MIME. */
+export const ADDRESS_HEADERS = ['From', 'Sender', 'Reply-To', 'To', 'Cc', 'Bcc'] as const;
+
+/**
+ * Check the address headers of a message and describe the first malformed one, or return null.
+ * Empty groups (`undisclosed-recipients:;`) and empty elements from a trailing comma are accepted.
+ */
+export function findMalformedAddressHeader(raw: Buffer): string | null {
+  const headers = parseHeaders(splitMessage(raw).head);
+  for (const name of ADDRESS_HEADERS) {
+    for (const h of headers.filter((x) => x.name.toLowerCase() === name.toLowerCase())) {
+      const why = addressListProblem(h.value);
+      if (why) return `Malformed ${name} header: ${why} (${name}: ${h.value.length > 200 ? `${h.value.slice(0, 200)}…` : h.value})`;
+    }
+  }
+  return null;
 }
