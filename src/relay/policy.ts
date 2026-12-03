@@ -1,5 +1,5 @@
 import type { Settings } from '../settings.ts';
-import { getHeader, parseHeaders, rewriteHeaders, splitMessage } from './mime.ts';
+import { addressListProblem, extractAddresses, getHeader, parseHeaders, rewriteHeaders, splitMessage } from './mime.ts';
 
 export type SenderDecision = { ok: true; sendAs: string } | { ok: false; reason: string };
 
@@ -31,12 +31,34 @@ export function applySenderRewrite(s: Settings['sender'], raw: Buffer): Buffer {
   return rewriteFrom(raw, s.fixedAddress);
 }
 
-/** Set the From header to `address`; the original From (if different) is kept as Reply-To unless one exists. */
+/** Is `value` (a From/Sender header) exactly the single mailbox `address`? */
+function isOnly(value: string, address: string): boolean {
+  const found = extractAddresses(value);
+  return found.length === 1 && found[0] === address.trim().toLowerCase();
+}
+
+/**
+ * Drop a Sender header that names a mailbox other than `address`. Exchange Online treats a foreign Sender as
+ * send-on-behalf and rejects the message (ErrorSendAsDenied) unless the mailbox has that right.
+ */
+export function dropForeignSender(raw: Buffer, address: string): Buffer {
+  const sender = getHeader(parseHeaders(splitMessage(raw).head), 'sender');
+  if (!sender || isOnly(sender, address)) return raw;
+  return rewriteHeaders(raw, { remove: ['Sender'] });
+}
+
+/**
+ * Set the From header to `address`; the original From (if different and well-formed) is kept as Reply-To unless one exists.
+ * A Sender header naming another mailbox is removed.
+ */
 export function rewriteFrom(raw: Buffer, address: string): Buffer {
   const headers = parseHeaders(splitMessage(raw).head);
   const original = getHeader(headers, 'from');
-  if (original.toLowerCase().includes(address.toLowerCase())) return raw;
+  if (isOnly(original, address)) return dropForeignSender(raw, address);
   const add: Record<string, string> = {};
-  if (original) add['Reply-To'] = original;
-  return rewriteHeaders(raw, { set: { From: address }, add });
+  // A malformed original From is not copied: Exchange would reject the message over the Reply-To instead.
+  if (original && !addressListProblem(original)) add['Reply-To'] = original;
+  const sender = getHeader(headers, 'sender');
+  const remove = sender && !isOnly(sender, address) ? ['Sender'] : [];
+  return rewriteHeaders(raw, { set: { From: address }, add, remove });
 }

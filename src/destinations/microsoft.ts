@@ -1,6 +1,6 @@
 import type { DestinationRecord } from '../db.ts';
-import { buildTextMessage, extractAddresses, getHeader, parseHeaders, rewriteHeaders, splitMessage } from '../relay/mime.ts';
-import { rewriteFrom } from '../relay/policy.ts';
+import { buildTextMessage, extractAddresses, findMalformedAddressHeader, getHeader, parseHeaders, rewriteHeaders, splitMessage } from '../relay/mime.ts';
+import { dropForeignSender, rewriteFrom } from '../relay/policy.ts';
 import { entraClientAssertion } from './jwt.ts';
 import { errorDetail, type DeliveryResult, type Destination, type Envelope, type TestResult } from './types.ts';
 
@@ -138,12 +138,27 @@ export class MicrosoftGraphDestination implements Destination {
     return body.access_token;
   }
 
+  /** The mailbox to send as and the message with this destination's From/Sender changes applied. */
+  #prepare(envelope: Envelope, mime: Buffer): { from: string; body: Buffer } {
+    const from = this.sendAs || envelope.from;
+    return { from, body: this.sendAs ? rewriteFrom(mime, this.sendAs) : dropForeignSender(mime, from) };
+  }
+
+  /**
+   * Exchange Online parses addresses from the MIME headers and answers a malformed one with a bare
+   * 400 ErrorInvalidRecipients. Catch it here so the sending app gets a reply that names the header.
+   */
+  checkMessage(envelope: Envelope, mime: Buffer): string | null {
+    return findMalformedAddressHeader(this.#prepare(envelope, mime).body);
+  }
+
   async deliver(envelope: Envelope, mime: Buffer): Promise<DeliveryResult> {
     if (mime.length > this.maxMessageBytes) {
       return { kind: 'permanent', code: 'size', detail: `Message is ${mime.length} bytes; Graph sendMail accepts at most ${this.maxMessageBytes}` };
     }
-    const from = this.sendAs || envelope.from;
-    const body = this.sendAs ? rewriteFrom(mime, this.sendAs) : mime;
+    const { from, body } = this.#prepare(envelope, mime);
+    const malformed = findMalformedAddressHeader(body);
+    if (malformed) return { kind: 'permanent', code: 'header', detail: malformed };
     const payload = addEnvelopeBcc(body, envelope.to).toString('base64');
     const url = `${this.endpoints.graph}/v1.0/users/${encodeURIComponent(from)}/sendMail`;
 

@@ -123,6 +123,6 @@ tenant, client ID and secret/certificate are right; it says nothing about what t
 After changing permissions, use **Send a test message**: it requests a new token. Normal deliveries reuse a
 cached token for up to an hour.
 
-**`ErrorSendAsDenied`.** The `From:` header (or a `Sender:` header the device added) isn't the sending
-mailbox or one it has *Send As* rights on. Set *Send as mailbox* on the destination, or turn on *Rewrite the
-From header* in fixed-sender mode.
+**`ErrorSendAsDenied`.** The `From:` header isn't the sending mailbox or one it has *Send As* rights on.
+Set *Send as mailbox* on the destination, or turn on *Rewrite the From header* in fixed-sender mode. (A
+`Sender:` header naming another mailbox is removed automatically before sending.)
