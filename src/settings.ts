@@ -29,6 +29,11 @@ export interface Settings {
     retryBaseSeconds: number;
     retryMaxSeconds: number;
     concurrency: number;
+    /**
+     * Troubleshooting: parse the address headers (From, Sender, Reply-To, To, Cc, Bcc) of every message for
+     * destinations that support it and reject malformed ones with a reply naming the header. Off by default.
+     */
+    checkAddressHeaders: boolean;
   };
   routing: {
     /** Destination used when no routing rule matches. */
@@ -56,7 +61,7 @@ export function defaultSettings(smtpPort: number): Settings {
       maxRecipients: 100,
     },
     sender: { mode: 'envelope', allowed: [], fixedAddress: '', rewriteFrom: true },
-    delivery: { maxAttempts: 8, retryBaseSeconds: 30, retryMaxSeconds: 3600, concurrency: 4 },
+    delivery: { maxAttempts: 8, retryBaseSeconds: 30, retryMaxSeconds: 3600, concurrency: 4, checkAddressHeaders: false },
     routing: { defaultDestinationId: null },
     retention: { messagesDays: 30, eventsDays: 30, deleteBodiesAfterSend: true },
   };
