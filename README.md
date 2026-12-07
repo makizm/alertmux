@@ -25,8 +25,10 @@ It replaces a Postfix VM and config files with a **web admin UI**:
 - a live **message log** with per-attempt upstream errors and a retry button
 - a live **event log**, streamed over Server-Sent Events
 
-Runtime: Node 24, two dependencies (`smtp-server`, `nodemailer`). There's no build step: TypeScript runs through Node's
-type stripping, and the UI is plain HTML/CSS/JS.
+Runtime: a single static Go binary with the admin UI (plain HTML/CSS/JS) embedded. It needs no CGO
+(SQLite is pure Go), so the image is just the binary on `distroless/static`. It must run somewhere that can
+listen on a TCP port for SMTP: a VM, Docker host, Kubernetes, or a container platform with TCP ingress, but
+not a serverless HTTP-only runtime.
 
 ## Install (Docker)
 
@@ -162,8 +164,8 @@ device ──SMTP:25──▶ listener ──▶ policy (IP allowlist, AUTH, all
   get a copy (fan-out) until a *Stop here* rule matches. Otherwise the default destination is used.
   For example, `ups@contoso.com` can go to a mailbox *and* a Teams channel *and* Slack. Each destination
   is retried and logged on its own. A message where some destinations succeeded and others failed shows as `partial`.
-- Adding a destination type is one entry in `src/destinations/index.ts` plus a class implementing
-  `deliver()` and `test()`.
+- Adding a destination type is one entry in `Kinds` (`internal/destinations/registry.go`) plus a type
+  implementing the `Destination` interface (`Deliver` and `Test`).
 
 ## Configuration
 
@@ -193,22 +195,25 @@ Logs: system events also go to stdout as JSON lines for your log collector.
 
 ## Development
 
+Requires Go (version in `go.mod`).
+
 ```bash
-npm install
-npm test            # node:test suites (unit + end-to-end against mock upstreams)
-npm run typecheck   # tsc --noEmit
-node scripts/mock-graph.ts 4010 &   # fake Microsoft login + Graph
-DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 npm run dev
-node scripts/send-test.ts --port 2525 --to someone@contoso.com
-node scripts/send-test.ts --port 2525 --sample rich --name "UPS Rack 4"   # HTML, embedded images, CSV + PDF
+go test ./...                          # unit + end-to-end tests against mock upstreams
+go run ./cmd/mockupstream 4010 &       # fake Microsoft login + Graph, Teams and Slack
+DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 go run ./cmd/alertmux
+go run ./cmd/sendtest -port 2525 -to someone@contoso.com
+go run ./cmd/sendtest -port 2525 -sample rich -name "UPS Rack 4"   # HTML, embedded images, CSV + PDF
+go build -o alertmux ./cmd/alertmux    # single binary, UI included
 ```
+
+The UI files in `web/public` are embedded at build time, so restart `go run` after changing them.
 
 With the mock, add a Microsoft destination with *Custom endpoints*, setting both URLs to `http://127.0.0.1:4010`.
 Recipients containing `throttle` get a 429, and recipients containing `denied` get a 403.
 
 ### Releasing
 
-CI (`.github/workflows/ci.yml`) typechecks, runs the tests and builds and smoke-tests the image on every push and pull request.
+CI (`.github/workflows/ci.yml`) checks formatting, runs `go vet` and the tests, and builds and smoke-tests the image on every push and pull request.
 `.github/workflows/release.yml` publishes the image: every push to `main` updates `:edge`, and a version tag publishes a release:
 
 ```bash
@@ -222,8 +227,10 @@ The first time, make the package public: GitHub › your profile or organization
 **Package settings** › **Change visibility** › Public. Images carry SBOM and build-provenance attestations
 (`gh attestation verify oci://ghcr.io/makizm/alertmux:0.2.0 --owner makizm`).
 
-Layout: `src/smtp` (listener) · `src/relay` (policy, routing, queue, MIME) · `src/destinations`
-(Microsoft, Google, Teams, Slack) · `src/http` (router, auth, JSON API, SSE) · `public` (UI) · `test`.
+Layout: `cmd/alertmux` (main) · `internal/smtpd` (listener) · `internal/relay` (policy, routing, queue) ·
+`internal/mime` · `internal/destinations` (Microsoft, Google, Teams, Slack) · `internal/httpapi` (router, auth,
+JSON API, SSE) · `internal/store` (SQLite + spool) · `web/public` (UI, embedded) · `cmd/mockupstream`,
+`cmd/sendtest` (dev tools).
 
 ## License
 

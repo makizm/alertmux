@@ -23,7 +23,7 @@ The relay uses the following endpoints for each setting:
 | China | `https://login.chinacloudapi.cn/{tenant}/oauth2/v2.0/token` | `https://microsoftgraph.chinacloudapi.cn` |
 
 “Custom endpoints” lets you enter any authority and Graph URL. Use it for sovereign clouds not listed
-here, or for a local mock (`scripts/mock-graph.ts`).
+here, or for a local mock (`go run ./cmd/mockupstream`).
 
 ## 2. Register the app
 
