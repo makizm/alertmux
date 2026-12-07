@@ -126,3 +126,14 @@ cached token for up to an hour.
 **`ErrorSendAsDenied`.** The `From:` header isn't the sending mailbox or one it has *Send As* rights on.
 Set *Send as mailbox* on the destination, or turn on *Rewrite the From header* in fixed-sender mode. (A
 `Sender:` header naming another mailbox is removed automatically before sending.)
+
+**`400 ErrorInvalidRecipients`, but a test message to the same address works.** Exchange reads recipients
+from the message's own `To:`/`Cc:`/`Bcc:` headers, not the SMTP envelope, and rejects the whole message if
+it can't parse one of them. The test message has clean headers; the device's may not: an unquoted display
+name with a comma (`Smith, John <j@example.com>`), `;` between addresses, `undisclosed-recipients` without
+`:;`, or a quoted address with no `<…>` (`"alerts@example.com"`).
+
+To find out which, turn on **Settings › Delivery › Check address headers** (off by default; it parses the
+address headers of every message). Messages with a malformed From, Sender, Reply-To, To, Cc or Bcc are then
+rejected at the SMTP stage with `550 5.6.0 Malformed <header> header: …`, which names the header and the
+problem and is also shown in the message log. Fix the device's settings, then turn the check off again.

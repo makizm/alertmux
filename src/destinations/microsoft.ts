@@ -90,6 +90,9 @@ export function addEnvelopeBcc(mime: Buffer, envelopeTo: string[]): Buffer {
   return rewriteHeaders(mime, { set: { Bcc: [existingBcc, ...missing].filter(Boolean).join(', ') } });
 }
 
+/** Appended to Graph's ErrorInvalidRecipients, which does not say which header Exchange could not parse. */
+export const INVALID_RECIPIENTS_HINT = 'Exchange could not parse an address header of this message; turn on Settings → Delivery → "Check address headers" to have the relay name the malformed header';
+
 export class MicrosoftGraphDestination implements Destination {
   readonly record: DestinationRecord;
   readonly maxMessageBytes = GRAPH_MAX_RAW_BYTES;
@@ -146,7 +149,8 @@ export class MicrosoftGraphDestination implements Destination {
 
   /**
    * Exchange Online parses addresses from the MIME headers and answers a malformed one with a bare
-   * 400 ErrorInvalidRecipients. Catch it here so the sending app gets a reply that names the header.
+   * 400 ErrorInvalidRecipients. When the "Check address headers" setting is on, the relay calls this so the
+   * sending app gets a reply that names the header.
    */
   checkMessage(envelope: Envelope, mime: Buffer): string | null {
     return findMalformedAddressHeader(this.#prepare(envelope, mime).body);
@@ -157,8 +161,6 @@ export class MicrosoftGraphDestination implements Destination {
       return { kind: 'permanent', code: 'size', detail: `Message is ${mime.length} bytes; Graph sendMail accepts at most ${this.maxMessageBytes}` };
     }
     const { from, body } = this.#prepare(envelope, mime);
-    const malformed = findMalformedAddressHeader(body);
-    if (malformed) return { kind: 'permanent', code: 'header', detail: malformed };
     const payload = addEnvelopeBcc(body, envelope.to).toString('base64');
     const url = `${this.endpoints.graph}/v1.0/users/${encodeURIComponent(from)}/sendMail`;
 
@@ -194,6 +196,7 @@ export class MicrosoftGraphDestination implements Destination {
         if (j.error) detail = `${j.error.code ?? ''}: ${j.error.message ?? ''}`;
       } catch { /* not JSON */ }
       if (requestId) detail += ` (request-id ${requestId})`;
+      if (/ErrorInvalidRecipients/.test(detail)) detail += `. ${INVALID_RECIPIENTS_HINT}`;
       if (res.status === 401 && attempt === 0) { this.#token = null; continue; }
       if (res.status === 429 || res.status >= 500) {
         return { kind: 'retry', code: String(res.status), detail, retryAfterMs: retryAfterMs(res.headers.get('retry-after')) };

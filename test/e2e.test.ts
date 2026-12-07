@@ -143,15 +143,23 @@ test('create a Microsoft destination (secret never returned) and deliver over SM
   assert.equal(detail.json.bodyStored, false, 'body deleted after send by default');
 });
 
-test('malformed address header → 550 naming the header, Graph never called', async () => {
+test('address-header check (opt-in): off → sent as is; on → 550 naming the header, Graph never called', async () => {
+  const raw = 'From: "scanner@contoso.com"\r\nTo: alice@contoso.com\r\nSubject: bad\r\n\r\nhi\r\n';
+  const off = await send({ to: ['alice@contoso.com'], raw });
+  assert.equal(off.ok, true, 'not inspected by default');
+  const offId = /queued as (\w+)/.exec((off as { response: string }).response)![1]!;
+  await waitFor(() => app.store.getMessage(offId)?.status === 'sent');
+
+  assert.equal((await call('PUT', '/api/settings', { delivery: { checkAddressHeaders: true } })).status, 200);
   const before = mock.sent.length;
-  const r = await send({ to: ['alice@contoso.com'], raw: 'From: "scanner@contoso.com"\r\nTo: alice@contoso.com\r\nSubject: bad\r\n\r\nhi\r\n' });
+  const r = await send({ to: ['alice@contoso.com'], raw });
   assert.equal(r.ok, false);
   assert.equal((r as { code: number }).code, 550);
   assert.match((r as { response: string }).response, /5\.6\.0 Malformed From header: "scanner@contoso.com" is a quoted name with no address/);
   assert.equal(mock.sent.length, before);
   const rejected = (await call('GET', '/api/messages?status=rejected')).json;
   assert.ok(rejected.some((m: any) => /Malformed From header/.test(m.lastError ?? '')));
+  assert.equal((await call('PUT', '/api/settings', { delivery: { checkAddressHeaders: false } })).status, 200);
 });
 
 test('permanent (403) and throttled (429 → retries → failed) deliveries, then manual retry', async () => {

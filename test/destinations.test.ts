@@ -134,16 +134,20 @@ test('microsoft: oversized messages fail permanently without calling Graph', asy
   assert.equal(calls.length, 0);
 });
 
-test('microsoft: malformed address headers fail permanently without calling Graph', async () => {
-  const { f, calls } = fakeFetch(() => tokenOk());
+test('microsoft: checkMessage names malformed headers; deliver itself does not check, but hints on ErrorInvalidRecipients', async () => {
+  const { f, calls } = fakeFetch((url) => url.includes('/token')
+    ? tokenOk()
+    : new Response(JSON.stringify({ error: { code: 'ErrorInvalidRecipients', message: 'At least one recipient is not valid.' } }), { status: 400 }));
   const d = new MicrosoftGraphDestination(record('microsoft-graph', { cloud: 'global', tenantId: 't', clientId: 'c', authMethod: 'secret' }, { clientSecret: 's' }), f);
   const bad = Buffer.from('From: a@contoso.com\r\nTo: Smith, John <j@contoso.com>\r\nSubject: t\r\n\r\nhi\r\n');
-  const r = await d.deliver({ from: 'a@contoso.com', to: ['j@contoso.com'] }, bad);
-  assert.equal(r.kind, 'permanent');
-  assert.equal(r.code, 'header');
-  assert.match(r.detail, /^Malformed To header: "Smith" is not an email address/);
-  assert.equal(calls.length, 0);
+  assert.match(d.checkMessage({ from: 'a@contoso.com', to: ['j@contoso.com'] }, bad)!, /^Malformed To header: "Smith" is not an email address/);
   assert.equal(d.checkMessage({ from: 'a@contoso.com', to: ['b@contoso.com'] }, MIME), null);
+
+  const r = await d.deliver({ from: 'a@contoso.com', to: ['j@contoso.com'] }, bad);
+  assert.equal(calls.filter((c) => c.url.endsWith('/sendMail')).length, 1, 'sent to Graph unchecked');
+  assert.equal(r.kind, 'permanent');
+  assert.equal(r.code, '400');
+  assert.match(r.detail, /ErrorInvalidRecipients.*Check address headers/);
 
   // With a send-as override the From is replaced, so a malformed original From no longer matters.
   const over = new MicrosoftGraphDestination(record('microsoft-graph', { cloud: 'global', tenantId: 't', clientId: 'c', authMethod: 'secret', sendAs: 'alerts@contoso.com' }, { clientSecret: 's' }), f);

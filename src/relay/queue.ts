@@ -76,9 +76,11 @@ export class Relay {
     const received = `from ${m.helo || 'unknown'} ([${m.clientIp}]) by ${settings.smtp.hostname} with ESMTP id ${id}; ${new Date().toUTCString().replace('GMT', '+0000')}`;
     const body = Buffer.concat([Buffer.from(`Received: ${received}\r\n`), applySenderRewrite(settings.sender, m.raw)]);
 
-    for (const d of destinations) {
-      const problem = d!.checkMessage?.({ from: sender.sendAs, to: m.rcptTo }, body);
-      if (problem) return reject(550, `5.6.0 ${problem}`);
+    if (settings.delivery.checkAddressHeaders) {
+      for (const d of destinations) {
+        const problem = d!.checkMessage?.({ from: sender.sendAs, to: m.rcptTo }, body);
+        if (problem) return reject(550, `5.6.0 ${problem}`);
+      }
     }
 
     this.#store.insertMessage({ ...base, sendAs: sender.sendAs, status: 'queued', destinations: destinations.map((d) => d!.record.id), lastError: null }, body);
@@ -166,8 +168,11 @@ export class Relay {
     }
 
     let result;
+    const envelope = { from: msg.sendAs, to: msg.rcptTo };
     try {
-      result = await dest.deliver({ from: msg.sendAs, to: msg.rcptTo }, body);
+      // Messages queued before the check was turned on (or retried by hand) get it here.
+      const problem = settings.delivery.checkAddressHeaders ? dest.checkMessage?.(envelope, body) : null;
+      result = problem ? { kind: 'permanent' as const, code: 'header', detail: problem } : await dest.deliver(envelope, body);
     } catch (e) {
       result = { kind: 'retry' as const, code: 'exception', detail: errorDetail(e) };
     }
