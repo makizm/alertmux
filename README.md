@@ -64,7 +64,7 @@ The key stays in `.env`, so every later restart and upgrade reuses it. Start the
 docker compose up -d
 ```
 
-To serve the admin UI over HTTPS with a Let's Encrypt certificate, add the Traefik overlay. See
+To serve the admin UI over HTTPS, with a Let's Encrypt certificate or your own, add the Traefik overlay. See
 [HTTPS with Traefik](docs/hosting.md#https-with-traefik).
 
 **With plain Docker:** write the settings to an env file first, so the key is saved before the

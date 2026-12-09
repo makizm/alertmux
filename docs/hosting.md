@@ -41,15 +41,20 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
 ## HTTPS with Traefik
 
 On a Docker host, `docker-compose.traefik.yml` adds [Traefik](https://traefik.io/traefik/) in front of the
-admin UI. Traefik gets a certificate from Let's Encrypt and renews it, redirects HTTP to HTTPS, and adds HSTS
-and other security headers. With it, port 8080 is no longer published on the host, and the relay is run with
-`TRUST_PROXY=true` and `COOKIE_SECURE=always`. SMTP on port 25 still goes straight to the relay.
+admin UI. Traefik serves it over HTTPS, redirects HTTP to HTTPS, and adds HSTS and other security headers.
+With it, port 8080 is no longer published on the host, and the relay is run with `TRUST_PROXY=true` and
+`COOKIE_SECURE=always`. SMTP on port 25 still goes straight to the relay.
 
-You need:
+The certificate comes from one of two places:
 
-- A DNS name for the admin UI (for example `alertmux.example.com`) that resolves to the host.
-- Ports 80 and 443 open to the internet, so Let's Encrypt can check that you control the name.
-  Port 443 is used for the TLS-ALPN challenge, and port 80 only redirects to HTTPS.
+- **Let's Encrypt** (the default). Traefik gets a certificate and renews it. This needs a DNS name that
+  resolves to the host, and port 443 open to the internet so Let's Encrypt can check that you control
+  the name (TLS-ALPN challenge).
+- **Your own certificate files**, signed by a public CA, by your internal CA, or self-signed. Use this
+  on a private network, or when your organization issues certificates. Nothing needs to reach the host
+  from the internet.
+
+If your own certificate covers `ADMIN_DOMAIN`, Traefik uses it and doesn't ask Let's Encrypt.
 
 Download the overlay next to `docker-compose.yml`:
 
@@ -62,10 +67,12 @@ Set these in `.env`. The `COMPOSE_FILE` line makes plain `docker compose` comman
 ```
 COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml
 ADMIN_DOMAIN=alertmux.example.com
-ACME_EMAIL=you@example.com
 ```
 
-Then start it, and open `https://alertmux.example.com`:
+### With Let's Encrypt
+
+Optionally set `ACME_EMAIL` in `.env` as the contact address for your Let's Encrypt account. Then start
+it, and open `https://alertmux.example.com`:
 
 ```bash
 docker compose up -d
@@ -75,11 +82,49 @@ The first certificate can take up to a minute. Until then Traefik serves a self-
 `docker compose logs traefik` shows ACME errors, such as DNS that doesn't point at the host yet or a
 blocked port 443. While you test, set
 `ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory` to avoid Let's Encrypt's rate
-limits. Its certificates aren't trusted by browsers, so remove the setting and delete the `traefik-certs`
+limits. Its certificates aren't trusted by browsers, so remove the setting and delete the `traefik-acme`
 volume when you are done.
 
-Certificates are stored in the `traefik-certs` volume. Traefik reads the Docker socket (read-only) to find
-the relay, and only exposes containers labelled `traefik.enable=true`.
+Let's Encrypt certificates and the account key are stored in the `traefik-acme` volume.
+
+### With your own certificate
+
+Put three files in a `certs` folder next to `docker-compose.yml`. Set `TLS_CERTS_DIR` in `.env` to use
+another folder.
+
+- `cert.pem`: the server certificate for `ADMIN_DOMAIN`, followed by any intermediate CA certificates.
+- `key.pem`: its private key, unencrypted.
+- `tls.yml`: tells Traefik about the two files. Download the example:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/makizm/alertmux/main/certs/tls.yml.example -o certs/tls.yml
+```
+
+To make a self-signed certificate valid for two years instead:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=alertmux.example.com" -addext "subjectAltName=DNS:alertmux.example.com" -keyout certs/key.pem -out certs/cert.pem
+```
+
+Browsers warn about a self-signed certificate until you trust it on each computer that opens the admin UI.
+A certificate from your internal CA avoids that on computers that already trust the CA.
+
+Add this line to `.env` so Traefik never asks Let's Encrypt, then start it:
+
+```
+TLS_CERTRESOLVER=
+```
+
+```bash
+docker compose up -d
+```
+
+To renew, replace `cert.pem` and `key.pem`. Traefik picks up the new files without a restart. It also
+watches `tls.yml`, so you can list more certificates there.
+
+Keep `key.pem` readable only by the account that runs Docker. The folder is mounted read-only into
+Traefik and kept out of the image build. Traefik reads the Docker socket (read-only) to find the relay,
+and only exposes containers labelled `traefik.enable=true`.
 
 ## Backups
 

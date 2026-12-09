@@ -6,3 +6,7 @@ poc/
 
 # Local editor/assistant settings
 .claude/
+
+# Your own TLS certificates for the Traefik overlay
+certs/*
+!certs/tls.yml.example
