@@ -1,6 +1,6 @@
 module github.com/makizm/alertmux
 
-go 1.27.1
+go 1.27.4
 
 require (
 	github.com/emersion/go-sasl v0.0.0-20241020182733-b788ff22d5a6
