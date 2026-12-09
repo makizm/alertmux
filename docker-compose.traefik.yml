@@ -3,6 +3,8 @@
 # Certificates come from Let's Encrypt (the default) or from files you provide (signed by a public or
 # internal CA, or self-signed). See "HTTPS with Traefik" in docs/hosting.md.
 #
+# The admin UI is served on HTTPS_PORT (default 443) only; there is no plain HTTP listener or redirect.
+#
 # Set ADMIN_DOMAIN in .env, then run every compose command with both files:
 #   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
 # or add COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml to .env and use plain `docker compose`.
@@ -12,7 +14,7 @@
 services:
   relay:
     ports: !override
-      - "${SMTP_HOST_PORT:-25}:25"
+      - "${SMTP_HOST_PORT:-${SMTP_PORT:-25}}:${SMTP_PORT:-25}"
     environment:
       # Only Traefik can reach port 8080 now, so its X-Forwarded-* headers can be trusted.
       TRUST_PROXY: "true"
@@ -40,9 +42,7 @@ services:
       - --providers.docker.exposedByDefault=false
       # Your own certificates: a tls.yml in TLS_CERTS_DIR lists them. Changes are picked up without a restart.
       - --providers.file.directory=/certs
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      # HTTPS only. There is no port 80 listener, so nothing is ever served or advertised over plain HTTP.
       - --entrypoints.websecure.address=:443
       - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
@@ -51,8 +51,9 @@ services:
       - --global.sendAnonymousUsage=false
       - --log.level=INFO
     ports:
-      - "80:80"
-      - "443:443"
+      # Let's Encrypt needs to reach this host on port 443. With another HTTPS_PORT, use your own certificate
+      # or forward 443 to it.
+      - "${HTTPS_PORT:-443}:443"
     volumes:
       # Read-only: Traefik only reads container labels. Only containers labelled traefik.enable=true are exposed.
       - /var/run/docker.sock:/var/run/docker.sock:ro

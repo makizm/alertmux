@@ -41,15 +41,18 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
 ## HTTPS with Traefik
 
 On a Docker host, `docker-compose.traefik.yml` adds [Traefik](https://traefik.io/traefik/) in front of the
-admin UI. Traefik serves it over HTTPS, redirects HTTP to HTTPS, and adds HSTS and other security headers.
-With it, port 8080 is no longer published on the host, and the relay is run with `TRUST_PROXY=true` and
-`COOKIE_SECURE=always`. SMTP on port 25 still goes straight to the relay.
+admin UI. Traefik serves it over HTTPS only, on `HTTPS_PORT` (default 443), and adds HSTS and other
+security headers. There is no plain HTTP listener or redirect on port 80, so the admin UI is never offered
+over HTTP. Type the `https://` address. With the overlay, port 8080 is no longer published on the host,
+and the relay is run with `TRUST_PROXY=true` and `COOKIE_SECURE=always`. SMTP on `SMTP_PORT` still goes
+straight to the relay.
 
 The certificate comes from one of two places:
 
 - **Let's Encrypt** (the default). Traefik gets a certificate and renews it. This needs a DNS name that
   resolves to the host, and port 443 open to the internet so Let's Encrypt can check that you control
-  the name (TLS-ALPN challenge).
+  the name (TLS-ALPN challenge). Let's Encrypt always connects to port 443, so with another `HTTPS_PORT`,
+  forward 443 to it on your firewall or use your own certificate.
 - **Your own certificate files**, signed by a public CA, by your internal CA, or self-signed. Use this
   on a private network, or when your organization issues certificates. Nothing needs to reach the host
   from the internet.

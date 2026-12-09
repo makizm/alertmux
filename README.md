@@ -179,7 +179,8 @@ Environment variables (everything else is set in the UI):
 | `SECRET_KEY` | generated into `/data/secret.key` | Encrypts stored credentials (AES-256-GCM) and signs sessions |
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
-| `SMTP_PORT` | `25` | SMTP port inside the container; change the published port with the Docker port mapping (`SMTP_HOST_PORT`) |
+| `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
+| `HTTPS_PORT` | `443` | Traefik overlay only: HTTPS port published on the host |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 
