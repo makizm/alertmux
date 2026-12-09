@@ -17,7 +17,7 @@ type Config struct {
 	DataDir  string
 	HTTPHost string
 	HTTPPort int
-	// SMTPPort is the initial SMTP port, used only until the port is changed in the admin UI.
+	// SMTPPort is the port the SMTP listener binds inside the container (not editable in the admin UI).
 	SMTPPort      int
 	AdminPassword string
 	SecretKey     string

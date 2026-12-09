@@ -407,7 +407,7 @@ func TestEndToEnd(t *testing.T) {
 
 	t.Run("invalid settings", func(t *testing.T) {
 		e.t = t
-		r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"port": 70000, "allowedNetworks": []string{"nope"}}})
+		r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"maxRecipients": 70000, "allowedNetworks": []string{"nope"}}})
 		if details, _ := r.obj()["details"].([]any); r.Status != 400 || len(details) != 2 {
 			t.Fatalf("%d %v", r.Status, r.JSON)
 		}
