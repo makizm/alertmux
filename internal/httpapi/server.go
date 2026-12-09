@@ -67,6 +67,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for k, v := range securityHeaders {
 		w.Header().Set(k, v)
 	}
+	if r.TLS != nil && s.deps.TLS != nil && s.deps.TLS.HSTS() {
+		w.Header().Set("strict-transport-security", "max-age=31536000")
+	}
 	ip := clientIP(r, s.cfg.TrustProxy)
 	secure := s.cfg.CookieSecure == "always" || (s.cfg.CookieSecure == "auto" && isHTTPS(r, s.cfg.TrustProxy))
 	p := r.URL.Path

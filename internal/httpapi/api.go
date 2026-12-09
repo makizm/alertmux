@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/makizm/alertmux/internal/admintls"
 	"github.com/makizm/alertmux/internal/destinations"
 	"github.com/makizm/alertmux/internal/mime"
 	"github.com/makizm/alertmux/internal/ordered"
@@ -24,6 +26,7 @@ type Deps struct {
 	Registry *destinations.Registry
 	Relay    *relay.Relay
 	Listener *smtpd.Listener
+	TLS      *admintls.Manager
 }
 
 // ---- loose JSON helpers (the UI sends form values as they are) ----
@@ -267,6 +270,34 @@ func apiRoutes(rt *Router, d Deps) {
 		s.AddEvent("info", "settings.changed", "Settings updated", map[string]string{"ip": c.IP})
 		d.Listener.Apply(next.SMTP)
 		return next, nil
+	})
+
+	// ---- HTTPS for the admin UI ----
+	rt.Handle("GET", "/api/tls", func(c *Ctx) (any, error) { return d.TLS.Status(), nil })
+	rt.Handle("PUT", "/api/tls", func(c *Ctx) (any, error) {
+		body, err := c.JSON()
+		if err != nil {
+			return nil, err
+		}
+		// PEM text isn't trimmed to a length here: admintls checks its size.
+		certPEM, _ := body["certPem"].(string)
+		keyPEM, _ := body["keyPem"].(string)
+		u := admintls.Update{Settings: admintls.Settings{
+			Mode:        str(body["mode"], 20),
+			Names:       strList(body["names"]),
+			ACMEEmail:   str(body["acmeEmail"], 254),
+			ACMEStaging: body["acmeStaging"] == true,
+		}, AcceptTerms: body["acceptTerms"] == true, CertPEM: certPEM, KeyPEM: keyPEM}
+		warnings, err := d.TLS.Apply(u)
+		var ue *admintls.UserError
+		if errors.As(err, &ue) {
+			return nil, httpErr(400, ue.Message, ue.Details)
+		} else if err != nil {
+			return nil, err
+		}
+		st := d.TLS.Status()
+		s.AddEvent("info", "tls.changed", "HTTPS for the admin UI set to "+st.Mode, map[string]string{"ip": c.IP})
+		return map[string]any{"status": st, "warnings": append([]string{}, warnings...)}, nil
 	})
 
 	// ---- destinations ----

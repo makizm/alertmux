@@ -64,6 +64,10 @@ The key stays in `.env`, so every later restart and upgrade reuses it. Start the
 docker compose up -d
 ```
 
+Alertmux is meant to run on a local network. A new install serves the admin UI over HTTPS with a
+self-signed certificate, so your browser warns until you trust it. To use your own certificate or Let's
+Encrypt, see [HTTPS for the admin UI](docs/hosting.md#https-for-the-admin-ui).
+
 **With plain Docker:** write the settings to an env file first, so the key is saved before the
 container starts and you can pass the same file again when you upgrade:
 
@@ -83,7 +87,8 @@ only inside that container, and you lose it when you remove the container to upg
 
 **First steps**
 
-1. Open http://localhost:8080 and sign in with `ADMIN_PASSWORD`.
+1. Open https://localhost:8080, accept the self-signed certificate, and sign in with `ADMIN_PASSWORD`.
+   An install upgraded from a version without HTTPS keeps http:// until you turn HTTPS on under **HTTPS**.
 2. Go to **Destinations & routing**, add Microsoft 365 or Google Workspace, then click **Test**.
 3. In **Settings**, set the allowed client networks, the sender policy and the hostname.
 4. Point devices at `<host>:25`, with no TLS and no auth (or a relay user if you require AUTH).
@@ -176,7 +181,8 @@ Environment variables (everything else is set in the UI):
 | `SECRET_KEY` | generated into `/data/secret.key` | Encrypts stored credentials (AES-256-GCM) and signs sessions |
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
-| `SMTP_PORT` | `25` | SMTP port inside the container; change the published port with the Docker port mapping (`SMTP_HOST_PORT`) |
+| `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
+| `ADMIN_TLS` | (unset) | Pins the admin UI's HTTPS mode (`off` / `self-signed`) instead of the HTTPS page; also the way back in after a bad HTTPS setting |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 

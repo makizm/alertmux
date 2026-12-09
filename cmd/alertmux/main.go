@@ -1,11 +1,12 @@
 // Command alertmux is the SMTP relay with its admin web UI.
 //
 //	alertmux               run the relay (configured by environment variables)
-//	alertmux healthcheck   exit 0 when the admin UI on HTTP_PORT answers /healthz (for container health checks)
+//	alertmux healthcheck   exit 0 when the admin UI on HTTP_PORT answers /healthz over HTTPS or HTTP (for container health checks)
 //	alertmux version       print the version
 package main
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -80,16 +81,24 @@ func healthcheck() int {
 	if port == "" {
 		port = "8080"
 	}
-	client := &http.Client{Timeout: 4 * time.Second}
-	res, err := client.Get("http://127.0.0.1:" + port + "/healthz")
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	// The admin UI port serves HTTPS or plain HTTP depending on the HTTPS setting, so try both. A plain request
+	// to the HTTPS port gets 400. The certificate isn't checked: this only talks to the local process.
+	client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // loopback health check
+	}}
+	var last error
+	for _, scheme := range []string{"https", "http"} {
+		res, err := client.Get(scheme + "://127.0.0.1:" + port + "/healthz")
+		if err != nil {
+			last = err
+			continue
+		}
+		res.Body.Close()
+		if res.StatusCode == 200 {
+			return 0
+		}
+		last = fmt.Errorf("%s: status %d", scheme, res.StatusCode)
 	}
-	res.Body.Close()
-	if res.StatusCode != 200 {
-		fmt.Fprintln(os.Stderr, "status", res.StatusCode)
-		return 1
-	}
-	return 0
+	fmt.Fprintln(os.Stderr, last)
+	return 1
 }

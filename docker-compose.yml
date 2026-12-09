@@ -8,8 +8,12 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      - "${SMTP_HOST_PORT:-25}:25"     # SMTP (plain). Restrict who can reach it with a firewall and the allowlist in Settings.
-      - "${HTTP_HOST_PORT:-8080}:8080" # Admin UI. Put it behind HTTPS (reverse proxy) or keep it on a private network.
+      # SMTP (plain), on the same port inside and outside the container. Restrict who can reach it with a
+      # firewall and the allowlist in Settings. SMTP_HOST_PORT is the old name and still wins when set.
+      - "${SMTP_HOST_PORT:-${SMTP_PORT:-25}}:${SMTP_PORT:-25}"
+      # Admin UI, HTTPS or HTTP as set on its HTTPS page. Keep it on the local network, or put it behind a
+      # reverse proxy or WAF for access from elsewhere.
+      - "${HTTP_HOST_PORT:-8080}:8080"
     volumes:
       - relay-data:/data
 volumes:
