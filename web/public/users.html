@@ -13,7 +13,7 @@
     <h1>Relay users</h1>
     <p class="muted">Credentials devices use for SMTP AUTH (PLAIN/LOGIN) against this relay. These are local to the relay, not Microsoft or Google accounts.
       AUTH is optional unless “Require SMTP AUTH” is on in Settings.</p>
-    <div class="callout warn">TLS is not enabled yet, so these passwords cross the network in clear text. Use unique passwords that aren't used anywhere else.</div>
+    <div id="tls-warn" class="callout warn hidden"></div>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Username</th><th>Note</th><th>Created</th><th>Last used</th><th></th></tr></thead>

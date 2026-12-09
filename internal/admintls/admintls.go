@@ -1,7 +1,7 @@
 // Package admintls serves the admin UI over HTTPS on its usual port. The certificate is generated
 // (self-signed), uploaded, or issued by Let's Encrypt (ACME TLS-ALPN-01, so no port 80 is needed). The mode is
 // chosen in the UI and switches without a restart; ADMIN_TLS pins it, which is also the way back in after a
-// bad setting.
+// bad setting. The SMTP listener serves the same certificate for STARTTLS and SMTPS (see SMTPConfig).
 package admintls
 
 import (
@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/mail"
@@ -105,7 +106,8 @@ type Manager struct {
 	acmeDir   string
 	acmeErrAt map[string]time.Time
 
-	cfg *tls.Config
+	cfg     *tls.Config
+	smtpCfg *tls.Config
 }
 
 // New loads the stored settings. A database without them gets defaultMode, which is then stored. pinned
@@ -116,6 +118,10 @@ func New(st *store.Store, pinned, defaultMode string) (*Manager, error) {
 		MinVersion:     tls.VersionTLS12,
 		NextProtos:     []string{"h2", "http/1.1", acme.ALPNProto},
 		GetCertificate: m.getCertificate,
+	}
+	m.smtpCfg = &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: m.smtpCertificate,
 	}
 	set := Settings{Mode: defaultMode, Names: []string{}}
 	if raw, ok := st.GetKV(kvSettings, false); ok {
@@ -271,6 +277,46 @@ func (m *Manager) getCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 	}
 	return m.selfSigned(), nil
 }
+
+// errNoTLS fails an SMTP handshake: TLS is off, or the client asked for an ACME challenge certificate.
+var errNoTLS = errors.New("no certificate for this connection")
+
+// smtpCertificate picks the certificate for an SMTP connection: the one the admin UI serves. It never answers
+// a TLS-ALPN-01 challenge (that is only for the HTTPS port), and only asks Let's Encrypt for names from the
+// HTTPS settings. SMTP clients often send no SNI; they get the certificate for the first name.
+func (m *Manager) smtpCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if slices.Contains(hello.SupportedProtos, acme.ALPNProto) {
+		return nil, errNoTLS
+	}
+	m.mu.RLock()
+	mode, acm, custom, names := m.mode, m.acm, m.custom, m.set.Names
+	m.mu.RUnlock()
+	switch mode {
+	case ModeOff:
+		return nil, errNoTLS
+	case ModeCustom:
+		return custom, nil
+	case ModeACME:
+		name := strings.ToLower(hello.ServerName)
+		if !slices.Contains(names, name) && len(names) > 0 {
+			name = names[0]
+		}
+		if slices.Contains(names, name) {
+			h := *hello
+			h.ServerName = name
+			c, err := acm.GetCertificate(&h)
+			if err == nil {
+				return c, nil
+			}
+			m.acmeFailed(name, err)
+		}
+	}
+	return m.selfSigned(), nil
+}
+
+// SMTPConfig is the TLS configuration for STARTTLS and SMTPS: the admin UI's certificate, without the
+// ACME challenge or HTTP protocols. Check Enabled before offering TLS; while HTTPS is off every handshake fails.
+func (m *Manager) SMTPConfig() *tls.Config { return m.smtpCfg }
 
 func (m *Manager) namesSnapshot() []string {
 	m.mu.RLock()

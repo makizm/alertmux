@@ -261,6 +261,9 @@ func apiRoutes(rt *Router, d Deps) {
 		}
 		next, errs := settings.Merge(current, patch)
 		errs = append(errs, settings.Validate(next)...)
+		if next.SMTP.RequireTLSForAuth && !current.SMTP.RequireTLSForAuth && !d.TLS.Enabled() {
+			errs = append(errs, "Turn on HTTPS first: SMTP uses the admin UI's certificate for STARTTLS")
+		}
 		if len(errs) > 0 {
 			return nil, httpErr(400, "Settings not saved", errs)
 		}
@@ -297,6 +300,12 @@ func apiRoutes(rt *Router, d Deps) {
 		}
 		st := d.TLS.Status()
 		s.AddEvent("info", "tls.changed", "HTTPS for the admin UI set to "+st.Mode, map[string]string{"ip": c.IP})
+		// STARTTLS uses the same certificate: the SMTP listener restarts if TLS was turned on or off.
+		smtpSet := s.GetSettings().SMTP
+		d.Listener.Apply(smtpSet)
+		if !d.TLS.Enabled() && smtpSet.RequireTLSForAuth {
+			warnings = append(warnings, "SMTP accepts AUTH only over TLS, and with HTTPS off it has no certificate: SMTP AUTH is unavailable until HTTPS is back on.")
+		}
 		return map[string]any{"status": st, "warnings": append([]string{}, warnings...)}, nil
 	})
 

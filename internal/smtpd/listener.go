@@ -1,9 +1,10 @@
-// Package smtpd is the plain SMTP listener (port 25 or custom). STARTTLS/SMTPS are deliberately off for now;
-// go-smtp's TLSConfig is where that will plug in later.
+// Package smtpd is the SMTP listener (SMTP_PORT, 25 by default). While the admin UI has HTTPS on, it offers
+// STARTTLS with the same certificate, and optionally listens for SMTPS (implicit TLS) on SMTPS_PORT.
 package smtpd
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -30,8 +31,12 @@ import (
 )
 
 type Status struct {
-	Running     bool    `json:"running"`
-	Port        *int    `json:"port"`
+	Running bool `json:"running"`
+	Port    *int `json:"port"`
+	// SMTPSPort is set while the SMTPS (implicit TLS) port is listening.
+	SMTPSPort *int `json:"smtpsPort"`
+	// TLS is true while STARTTLS is offered.
+	TLS         bool    `json:"tls"`
 	Error       *string `json:"error"`
 	Connections int64   `json:"connections"`
 	Since       *int64  `json:"since"`
@@ -95,14 +100,24 @@ type lockout struct {
 	until time.Time
 }
 
+// TLSSource provides the certificate for STARTTLS and SMTPS: the admin UI's, managed by admintls.
+type TLSSource interface {
+	// Enabled reports whether TLS is on (the admin UI's HTTPS mode isn't off).
+	Enabled() bool
+	SMTPConfig() *tls.Config
+}
+
 type Listener struct {
-	store *store.Store
-	relay *relay.Relay
-	bus   *bus.Bus
+	store     *store.Store
+	relay     *relay.Relay
+	bus       *bus.Bus
+	tls       TLSSource
+	smtpsPort int
 
 	mu      sync.Mutex
 	server  *smtp.Server
 	current *settings.SMTP
+	tlsOn   bool
 	status  Status
 	conns   atomic.Int64
 
@@ -110,8 +125,9 @@ type Listener struct {
 	authFailures map[string]lockout
 }
 
-func New(s *store.Store, r *relay.Relay, b *bus.Bus) *Listener {
-	return &Listener{store: s, relay: r, bus: b, authFailures: map[string]lockout{}}
+// New creates the listener. tlsSrc may be nil (no TLS); smtpsPort 0 means no SMTPS port.
+func New(s *store.Store, r *relay.Relay, b *bus.Bus, tlsSrc TLSSource, smtpsPort int) *Listener {
+	return &Listener{store: s, relay: r, bus: b, tls: tlsSrc, smtpsPort: smtpsPort, authFailures: map[string]lockout{}}
 }
 
 func (l *Listener) Status() Status {
@@ -135,13 +151,16 @@ func (l *Listener) statusLocked() Status {
 	return st
 }
 
-// Apply starts the listener, or restarts it if the SMTP settings changed since the last start.
+// Apply starts the listener, or restarts it if the SMTP settings changed since the last start or TLS was
+// turned on or off (the certificate itself can change without a restart).
 func (l *Listener) Apply(s settings.SMTP) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.current != nil && reflect.DeepEqual(*l.current, s) && (l.server != nil || !s.Enabled) {
+	tlsOn := l.tls != nil && l.tls.Enabled()
+	if l.current != nil && reflect.DeepEqual(*l.current, s) && tlsOn == l.tlsOn && (l.server != nil || !s.Enabled) {
 		return
 	}
+	l.tlsOn = tlsOn
 	wasRunning := l.server != nil
 	l.stopLocked()
 	c := s
@@ -154,59 +173,100 @@ func (l *Listener) Apply(s settings.SMTP) {
 	l.startLocked(c, wasRunning)
 }
 
-func (l *Listener) startLocked(s settings.SMTP, restart bool) {
-	addr := net.JoinHostPort(s.BindAddress, strconv.Itoa(s.Port))
-	ln, err := net.Listen("tcp", addr)
+// listen binds port with the PROXY protocol and allowlist filter from s. The error is a message for the UI.
+func (l *Listener) listen(s settings.SMTP, port int) (net.Listener, string) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(s.BindAddress, strconv.Itoa(port)))
 	if err != nil {
 		msg := err.Error()
 		switch {
 		case errors.Is(err, syscall.EACCES):
-			msg = fmt.Sprintf("Permission denied binding port %d (ports below 1024 need root or CAP_NET_BIND_SERVICE)", s.Port)
+			msg = fmt.Sprintf("Permission denied binding port %d (ports below 1024 need root or CAP_NET_BIND_SERVICE)", port)
 		case errors.Is(err, syscall.EADDRINUSE):
-			msg = fmt.Sprintf("Port %d is already in use", s.Port)
+			msg = fmt.Sprintf("Port %d is already in use", port)
 		}
-		port := s.Port
-		l.setStatus(Status{Port: &port, Error: &msg})
-		l.store.AddEvent("error", "smtp.start_failed", "SMTP listener could not start: "+msg, nil)
-		return
+		return nil, msg
 	}
 	inner := net.Listener(ln)
 	if s.ProxyProtocol {
 		inner = &proxyproto.Listener{Listener: ln, ReadHeaderTimeout: 10 * time.Second}
 	}
-	filtered := newFilterListener(inner, BuildAllowList(s.AllowedNetworks), func(ip string) {
+	return newFilterListener(inner, BuildAllowList(s.AllowedNetworks), func(ip string) {
 		l.store.AddEvent("warn", "smtp.denied", fmt.Sprintf("Connection from %s refused: not in allowed networks", ip), map[string]string{"ip": ip})
-	}, func() { l.conns.Add(1) })
+	}, func() { l.conns.Add(1) }), ""
+}
+
+func (l *Listener) serve(server *smtp.Server, ln net.Listener) {
+	if err := server.Serve(ln); err != nil && !errors.Is(err, smtp.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+		l.store.AddEvent("error", "smtp.error", "SMTP server error: "+err.Error(), nil)
+	}
+}
+
+func (l *Listener) startLocked(s settings.SMTP, restart bool) {
+	addr := net.JoinHostPort(s.BindAddress, strconv.Itoa(s.Port))
+	filtered, msg := l.listen(s, s.Port)
+	if filtered == nil {
+		port := s.Port
+		l.setStatus(Status{Port: &port, Error: &msg})
+		l.store.AddEvent("error", "smtp.start_failed", "SMTP listener could not start: "+msg, nil)
+		return
+	}
 
 	server := smtp.NewServer(&backend{l: l, s: s})
 	server.Domain = s.Hostname
-	server.AllowInsecureAuth = true // no TLS yet: AUTH must work over the plain connection; the Settings page warns
+	if l.tlsOn {
+		server.TLSConfig = l.tls.SMTPConfig() // offers STARTTLS
+	}
+	// Without RequireTLSForAuth, AUTH works on plain connections too; the Settings page warns about that.
+	server.AllowInsecureAuth = !s.RequireTLSForAuth
 	server.MaxMessageBytes = int64(s.MaxMessageMb) * 1024 * 1024
 	server.MaxRecipients = s.MaxRecipients
 	server.ReadTimeout = 120 * time.Second
 	server.WriteTimeout = 120 * time.Second
 	server.ErrorLog = log.New(io.Discard, "", 0)
-	go func() {
-		if err := server.Serve(filtered); err != nil && !errors.Is(err, smtp.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			l.store.AddEvent("error", "smtp.error", "SMTP server error: "+err.Error(), nil)
-		}
-	}()
+	go l.serve(server, filtered)
 	l.server = server
 	l.conns.Store(0)
 	port, since := s.Port, time.Now().UnixMilli()
-	l.setStatus(Status{Running: true, Port: &port, Since: &since})
+	st := Status{Running: true, Port: &port, Since: &since, TLS: l.tlsOn}
+
+	// SMTPS: the same server, behind a TLS listener. go-smtp treats its connections as TLS from the start.
+	var smtpsAddr string
+	if l.tlsOn && l.smtpsPort > 0 {
+		if ln, msg := l.listen(s, l.smtpsPort); ln == nil {
+			l.store.AddEvent("error", "smtp.start_failed", "SMTPS port could not start: "+msg, nil)
+		} else {
+			go l.serve(server, tls.NewListener(ln, l.tls.SMTPConfig()))
+			sp := l.smtpsPort
+			st.SMTPSPort = &sp
+			smtpsAddr = net.JoinHostPort(s.BindAddress, strconv.Itoa(sp))
+		}
+	}
+	l.setStatus(st)
+
 	typ := "smtp.started"
 	if restart {
 		typ = "smtp.restarted"
 	}
 	extra := ""
+	if l.tlsOn {
+		extra += " (STARTTLS)"
+	}
+	if smtpsAddr != "" {
+		extra += ", SMTPS on " + smtpsAddr
+	}
 	if s.RequireAuth {
 		extra += " (AUTH required)"
+	}
+	if s.RequireTLSForAuth {
+		extra += " (AUTH only over TLS)"
 	}
 	if s.ProxyProtocol {
 		extra += " (PROXY protocol)"
 	}
 	l.store.AddEvent("info", typ, fmt.Sprintf("SMTP listener on %s%s", addr, extra), nil)
+	if s.RequireTLSForAuth && !l.tlsOn {
+		l.store.AddEvent("warn", "smtp.no_tls", "AUTH is only accepted over TLS, but HTTPS is off, so SMTP has no certificate and AUTH is unavailable. Turn HTTPS on to offer STARTTLS.", nil)
+	}
 }
 
 // Stop closes the listener and every open SMTP connection.
@@ -223,7 +283,7 @@ func (l *Listener) stopLocked() {
 	_ = l.server.Close()
 	l.server = nil
 	st := l.status
-	st.Running, st.Since = false, nil
+	st.Running, st.Since, st.SMTPSPort, st.TLS = false, nil, nil, false
 	l.setStatus(st)
 }
 

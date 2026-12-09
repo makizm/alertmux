@@ -61,7 +61,7 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	}
 	reg := destinations.NewRegistry(st, opts.HTTPClient)
 	rl := relay.New(st, reg)
-	ln := smtpd.New(st, rl, b)
+	ln := smtpd.New(st, rl, b, tm, cfg.SMTPSPort)
 	ui := web.Public
 	if cfg.UIDir != "" {
 		ui = os.DirFS(cfg.UIDir)
