@@ -47,6 +47,8 @@ services:
       - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
       - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      # ECDSA P-256 certificate key instead of Traefik's default RSA-4096.
+      - --certificatesresolvers.letsencrypt.acme.keytype=EC256
       - --certificatesresolvers.letsencrypt.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
       - --global.sendAnonymousUsage=false
       - --log.level=INFO

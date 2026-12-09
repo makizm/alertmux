@@ -88,7 +88,8 @@ blocked port 443. While you test, set
 limits. Its certificates aren't trusted by browsers, so remove the setting and delete the `traefik-acme`
 volume when you are done.
 
-Let's Encrypt certificates and the account key are stored in the `traefik-acme` volume.
+Certificates use an ECDSA P-256 key. They and the Let's Encrypt account key are stored in the
+`traefik-acme` volume.
 
 ### With your own certificate
 
@@ -103,11 +104,17 @@ another folder.
 curl -fsSL https://raw.githubusercontent.com/makizm/alertmux/main/certs/tls.yml.example -o certs/tls.yml
 ```
 
-To make a self-signed certificate valid for two years instead:
+To make a self-signed certificate valid for two years instead, with an ECDSA P-256 key:
 
 ```bash
-openssl req -x509 -newkey rsa:2048 -nodes -days 730 -subj "/CN=alertmux.example.com" -addext "subjectAltName=DNS:alertmux.example.com" -keyout certs/key.pem -out certs/cert.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 730 -subj "/CN=alertmux.example.com" -addext "subjectAltName=DNS:alertmux.example.com" -keyout certs/key.pem -out certs/cert.pem
 ```
+
+P-256 is as strong as RSA-3072, with smaller keys and faster handshakes, and every browser supports it.
+Connections are already protected against "harvest now, decrypt later" attacks by quantum computers:
+Traefik negotiates the hybrid post-quantum key exchange X25519MLKEM768 with clients that support it, such
+as current Chrome, Firefox, Edge and Safari. Post-quantum certificates (ML-DSA) can't be used yet,
+because neither Traefik nor browsers accept them.
 
 Browsers warn about a self-signed certificate until you trust it on each computer that opens the admin UI.
 A certificate from your internal CA avoids that on computers that already trust the CA.
