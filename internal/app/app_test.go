@@ -200,7 +200,7 @@ func TestEndToEnd(t *testing.T) {
 	defer mock.Close()
 	smtpPort := freePort(t)
 	cfg := config.Config{DataDir: t.TempDir(), HTTPHost: "127.0.0.1", HTTPPort: 0, SMTPPort: smtpPort,
-		AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never"}
+		AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never", AdminTLS: "off"}
 	a, err := New(cfg, Options{})
 	if err != nil {
 		t.Fatal(err)

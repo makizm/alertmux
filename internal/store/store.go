@@ -244,6 +244,45 @@ func (s *Store) SaveSettings(v settings.Settings) error {
 	return err
 }
 
+// ---- key/value ----
+
+// IsNew reports whether the database has never been used: no events (every start logs one) and no settings.
+func (s *Store) IsNew() bool {
+	var used bool
+	_ = s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM events) OR EXISTS(SELECT 1 FROM kv)`).Scan(&used)
+	return !used
+}
+
+// GetKV returns a stored value. With secret, the value is decrypted (see SetKV).
+func (s *Store) GetKV(key string, secret bool) (string, bool) {
+	var v string
+	if err := s.DB.QueryRow(`SELECT value FROM kv WHERE key = ?`, key).Scan(&v); err != nil {
+		return "", false
+	}
+	if !secret {
+		return v, true
+	}
+	plain, err := s.box.Decrypt(v)
+	if err != nil { // wrong SECRET_KEY: treat as unset
+		return "", false
+	}
+	return plain, true
+}
+
+// SetKV stores a value. With secret, it is encrypted with SECRET_KEY, like destination credentials.
+func (s *Store) SetKV(key, value string, secret bool) error {
+	if secret {
+		value = s.box.Encrypt(value)
+	}
+	_, err := s.DB.Exec(`INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) DeleteKV(key string) error {
+	_, err := s.DB.Exec(`DELETE FROM kv WHERE key = ?`, key)
+	return err
+}
+
 // ---- destinations ----
 
 const destCols = `id, name, kind, enabled, config, secrets, created_at, updated_at`

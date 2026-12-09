@@ -25,6 +25,9 @@ type Config struct {
 	// (directly or via X-Forwarded-Proto), "always" or "never".
 	CookieSecure string
 	TrustProxy   bool
+	// AdminTLS ("off" or "self-signed"), when set, pins the admin UI's HTTPS mode and overrides the HTTPS
+	// page. It is also the way back in after an HTTPS setting that locks you out.
+	AdminTLS string
 	// UIDir, when set, serves the admin UI from this directory, read on every request, instead of the copy
 	// embedded in the binary. For UI development: edits show up on a browser refresh.
 	UIDir string
@@ -98,6 +101,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	adminTLS := os.Getenv("ADMIN_TLS")
+	if adminTLS != "" && adminTLS != "off" && adminTLS != "self-signed" {
+		return Config{}, errors.New("ADMIN_TLS must be off or self-signed (or unset to choose on the HTTPS page)")
+	}
 	httpHost := os.Getenv("HTTP_HOST")
 	if httpHost == "" {
 		httpHost = "0.0.0.0"
@@ -115,6 +122,7 @@ func Load() (Config, error) {
 		SecretKey:     secretKey,
 		CookieSecure:  cookieSecure,
 		TrustProxy:    os.Getenv("TRUST_PROXY") == "true",
+		AdminTLS:      adminTLS,
 		UIDir:         os.Getenv("UI_DIR"),
 	}, nil
 }

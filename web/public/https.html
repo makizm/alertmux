@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTTPS · Alertmux</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/https.js"></script>
+</head>
+<body>
+  <main>
+    <h1>HTTPS</h1>
+    <p class="muted">How this admin UI is served, on its usual port. Changes apply to new connections right away, without a restart.
+      Alertmux is meant for a local network. For access from elsewhere, put it behind a reverse proxy or WAF and keep this setting off there.</p>
+    <div id="pinned" class="callout warn hidden">HTTPS is set by <code>ADMIN_TLS</code> in the environment, so it can't be changed here. Remove <code>ADMIN_TLS</code> and restart to manage it on this page.</div>
+
+    <section class="card">
+      <h2>Current certificate</h2>
+      <div id="current" class="muted">Loading…</div>
+    </section>
+
+    <form id="tls" class="mt">
+      <fieldset>
+        <legend>Mode</legend>
+        <div class="checks stack">
+          <label class="inline"><input type="radio" name="mode" value="off"> Off: plain HTTP</label>
+          <label class="inline"><input type="radio" name="mode" value="self-signed"> Self-signed certificate, generated here</label>
+          <label class="inline"><input type="radio" name="mode" value="custom"> Your own certificate (public CA, internal CA or self-signed)</label>
+          <label class="inline"><input type="radio" name="mode" value="acme"> Let's Encrypt</label>
+        </div>
+        <div id="off-warn" class="callout warn hidden">Without HTTPS, the admin password and destination credentials cross the network in clear text. Use this only behind a reverse proxy that handles HTTPS.</div>
+        <div id="self-hint" class="hint hidden">Browsers warn about a self-signed certificate until you trust it on each computer that opens this page. The certificate is ECDSA P-256 and renewed automatically.</div>
+      </fieldset>
+
+      <fieldset id="names-box">
+        <legend>Names</legend>
+        <label for="t-names">Host names and IP addresses this page is opened at</label>
+        <textarea id="t-names" name="names" data-type="list" placeholder="alertmux.example.com&#10;10.0.0.5"></textarea>
+        <div class="hint" id="names-hint">One per line. The self-signed certificate covers them; with none, it covers only localhost.</div>
+      </fieldset>
+
+      <fieldset id="custom-box" class="hidden">
+        <legend>Your certificate</legend>
+        <div id="uploaded" class="hint"></div>
+        <label for="t-cert">Certificate (PEM)</label>
+        <textarea id="t-cert" name="certPem" class="tall" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----&#10;(server certificate, then any intermediate CA certificates)"></textarea>
+        <label for="t-key">Private key (PEM, unencrypted)</label>
+        <textarea id="t-key" name="keyPem" class="tall" spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+        <div class="hint">Leave both empty to keep the stored certificate. The key is stored encrypted with <code>SECRET_KEY</code> and never shown again. ECDSA P-256 keys are recommended.</div>
+      </fieldset>
+
+      <fieldset id="acme-box" class="hidden">
+        <legend>Let's Encrypt</legend>
+        <div class="callout">Let's Encrypt must reach this server on port 443 from the internet under each name above (TLS-ALPN challenge; port 80 isn't used). Publish the admin UI port as 443, or forward 443 to it.
+          On a local network without that, use your own certificate instead. Until a certificate is issued, the self-signed one is served.</div>
+        <label for="t-email">Contact email (optional)</label>
+        <input type="email" id="t-email" name="acmeEmail" placeholder="you@example.com">
+        <p><label class="inline"><input type="checkbox" name="acmeStaging"> Use the staging CA (for testing; browsers don't trust its certificates)</label></p>
+        <p><label class="inline"><input type="checkbox" name="acceptTerms" id="t-terms"> I accept the <a href="https://letsencrypt.org/repository/" target="_blank" rel="noopener">Let's Encrypt Subscriber Agreement</a></label></p>
+      </fieldset>
+
+      <div id="warnings" class="callout warn hidden"></div>
+      <div id="error" class="hidden"></div>
+      <div class="row end"><button type="submit" class="primary" id="save">Save</button></div>
+    </form>
+  </main>
+</body>
+</html>
