@@ -3,8 +3,8 @@ package settings
 import "testing"
 
 func TestMergeAndValidate(t *testing.T) {
-	s, errs := Merge(Default(25), map[string]any{"smtp": map[string]any{"port": 2525.0, "bogus": 1.0}, "nope": map[string]any{}})
-	if len(errs) != 0 || s.SMTP.Port != 2525 || s.SMTP.MaxRecipients != 100 {
+	s, errs := Merge(Default(25), map[string]any{"smtp": map[string]any{"port": 2525.0, "maxRecipients": 50.0, "bogus": 1.0}, "nope": map[string]any{}})
+	if len(errs) != 0 || s.SMTP.Port != 25 || s.SMTP.MaxRecipients != 50 {
 		t.Fatalf("merge: %+v %v", s.SMTP, errs)
 	}
 	if v := Validate(s); len(v) != 0 {
@@ -20,10 +20,10 @@ func TestMergeAndValidate(t *testing.T) {
 
 func TestMergeRejectsWrongTypes(t *testing.T) {
 	s, errs := Merge(Default(25), map[string]any{
-		"smtp":    map[string]any{"port": "nope", "maxRecipients": 5.0},
+		"smtp":    map[string]any{"maxMessageMb": "nope", "maxRecipients": 5.0},
 		"routing": map[string]any{"defaultDestinationId": nil},
 	})
-	if len(errs) != 1 || errs[0] != "Invalid value for smtp.port" || s.SMTP.Port != 25 || s.SMTP.MaxRecipients != 5 {
+	if len(errs) != 1 || errs[0] != "Invalid value for smtp.maxMessageMb" || s.SMTP.MaxMessageMb != 25 || s.SMTP.MaxRecipients != 5 {
 		t.Fatalf("%v %+v", errs, s.SMTP)
 	}
 }
