@@ -170,7 +170,7 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		l.store.AddEvent("error", "smtp.start_failed", "SMTP listener could not start: "+msg, nil)
 		return
 	}
-	var inner net.Listener = ln
+	inner := net.Listener(ln)
 	if s.ProxyProtocol {
 		inner = &proxyproto.Listener{Listener: ln, ReadHeaderTimeout: 10 * time.Second}
 	}

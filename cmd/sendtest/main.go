@@ -338,7 +338,9 @@ func send(addr, from string, to []string, msg []byte, user, pass string) error {
 		return err
 	}
 	w := c.Text.DotWriter()
-	w.Write(msg)
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
 	if err := w.Close(); err != nil {
 		return err
 	}

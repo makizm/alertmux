@@ -54,7 +54,7 @@ func (a *Auth) Login(password, ip string) (string, error) {
 	f, had := a.failures[ip]
 	a.mu.Unlock()
 	if had && f.until.After(time.Now()) && f.n >= 10 {
-		return "", errors.New("Too many failed attempts. Try again in 15 minutes.")
+		return "", errors.New("Too many failed attempts. Try again in 15 minutes.") //nolint:staticcheck // ST1005: shown verbatim in the UI
 	}
 	if !secrets.VerifyPassword(password, a.passwordHash) {
 		a.mu.Lock()
@@ -64,7 +64,7 @@ func (a *Auth) Login(password, ip string) (string, error) {
 		}
 		a.failures[ip] = lockout{n: n, until: time.Now().Add(15 * time.Minute)}
 		a.mu.Unlock()
-		return "", errors.New("Wrong password.")
+		return "", errors.New("Wrong password.") //nolint:staticcheck // ST1005: shown verbatim in the UI
 	}
 	a.mu.Lock()
 	delete(a.failures, ip)
