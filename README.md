@@ -25,10 +25,9 @@ It replaces a Postfix VM and config files with a **web admin UI**:
 - a live **message log** with per-attempt upstream errors and a retry button
 - a live **event log**, streamed over Server-Sent Events
 
-Runtime: a single static Go binary with the admin UI (plain HTML/CSS/JS) embedded. It needs no CGO
-(SQLite is pure Go), so the image is just the binary on `distroless/static`. It must run somewhere that can
-listen on a TCP port for SMTP: a VM, Docker host, Kubernetes, or a container platform with TCP ingress, but
-not a serverless HTTP-only runtime.
+It ships as a small Docker image: one Go binary with the admin UI built in. It needs a host that can accept
+raw TCP for SMTP (a Docker host, or a container platform with TCP ingress), so HTTP-only serverless
+platforms won't work.
 
 ## Install (Docker)
 
@@ -200,13 +199,13 @@ Requires Go (version in `go.mod`).
 ```bash
 go test ./...                          # unit + end-to-end tests against mock upstreams
 go run ./cmd/mockupstream 4010 &       # fake Microsoft login + Graph, Teams and Slack
-DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 go run ./cmd/alertmux
+DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 UI_DIR=./web/public go run ./cmd/alertmux
 go run ./cmd/sendtest -port 2525 -to someone@contoso.com
 go run ./cmd/sendtest -port 2525 -sample rich -name "UPS Rack 4"   # HTML, embedded images, CSV + PDF
 go build -o alertmux ./cmd/alertmux    # single binary, UI included
 ```
 
-The UI files in `web/public` are embedded at build time, so restart `go run` after changing them.
+The UI files in `web/public` are embedded in the binary at build time. For UI work, set `UI_DIR=./web/public`: the server then reads them from disk on each request, so a browser refresh shows your edits without a restart. Leave `UI_DIR` unset in production.
 
 With the mock, add a Microsoft destination with *Custom endpoints*, setting both URLs to `http://127.0.0.1:4010`.
 Recipients containing `throttle` get a 429, and recipients containing `denied` get a 403.

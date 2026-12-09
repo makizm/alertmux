@@ -25,6 +25,9 @@ type Config struct {
 	// (directly or via X-Forwarded-Proto), "always" or "never".
 	CookieSecure string
 	TrustProxy   bool
+	// UIDir, when set, serves the admin UI from this directory, read on every request, instead of the copy
+	// embedded in the binary. For UI development: edits show up on a browser refresh.
+	UIDir string
 }
 
 func portEnv(name string, fallback int) (int, error) {
@@ -112,5 +115,6 @@ func Load() (Config, error) {
 		SecretKey:     secretKey,
 		CookieSecure:  cookieSecure,
 		TrustProxy:    os.Getenv("TRUST_PROXY") == "true",
+		UIDir:         os.Getenv("UI_DIR"),
 	}, nil
 }
