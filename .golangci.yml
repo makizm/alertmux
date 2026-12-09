@@ -1,0 +1,29 @@
+version: "2"
+
+linters:
+  # Default set: errcheck, govet, ineffassign, staticcheck, unused.
+  settings:
+    errcheck:
+      exclude-functions:
+        # Deferred after Commit, where it returns sql.ErrTxDone by design.
+        - (*database/sql.Tx).Rollback
+    staticcheck:
+      checks:
+        - all
+        # Same defaults golangci-lint applies when this list is not set.
+        - -ST1000
+        - -ST1003
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+        # De Morgan rewrites of `a && !(b || c)` are a matter of taste, not a bug.
+        - -QF1001
+  exclusions:
+    presets:
+      # Unchecked Close/Flush and similar cleanup calls.
+      - std-error-handling
+    rules:
+      # Dev tool that builds messages in memory buffers, whose writes can't fail.
+      - path: ^cmd/sendtest/
+        linters: [errcheck]
