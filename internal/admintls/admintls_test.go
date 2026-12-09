@@ -3,6 +3,7 @@ package admintls
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/acme"
 
 	"github.com/makizm/alertmux/internal/secrets"
 	"github.com/makizm/alertmux/internal/store"
@@ -87,5 +90,56 @@ func TestSelfSignedRenewal(t *testing.T) {
 	m2.now = func() time.Time { return first.Leaf.NotAfter.Add(-renewBefore + time.Hour) }
 	if m2.selfSigned().Leaf.SerialNumber.Cmp(first.Leaf.SerialNumber) == 0 {
 		t.Fatal("expiring self-signed certificate not replaced")
+	}
+}
+
+func TestSMTPCertificate(t *testing.T) {
+	st, err := store.Open(t.TempDir(), secrets.NewBox("k"), 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Let's Encrypt mode with a certificate already in autocert's cache, so nothing contacts the CA.
+	// One name only: the prefetch on start must find everything in the cache.
+	names := []string{"relay.example.com"}
+	certPEM, keyPEM, err := generateSelfSigned(names, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV("acme:prod:relay.example.com", keyPEM+certPEM, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(kvSettings, mustJSON(Settings{Mode: ModeACME, Names: names}), false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(st, "", ModeOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := m.SMTPConfig()
+	if len(cfg.NextProtos) != 0 {
+		t.Fatalf("SMTP config offers ALPN protocols %v", cfg.NextProtos)
+	}
+	ecdsaHello := func(name string, protos ...string) *tls.ClientHelloInfo {
+		return &tls.ClientHelloInfo{ServerName: name, SupportedProtos: protos,
+			SignatureSchemes: []tls.SignatureScheme{tls.ECDSAWithP256AndSHA256}, SupportedCurves: []tls.CurveID{tls.CurveP256},
+			CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}, SupportedVersions: []uint16{tls.VersionTLS13}}
+	}
+	// No SNI, or a name that isn't in the HTTPS settings: the first name's certificate.
+	for _, sni := range []string{"", "evil.example.net"} {
+		c, err := cfg.GetCertificate(ecdsaHello(sni))
+		if err != nil || c == m.selfSigned() || c.Leaf.VerifyHostname("relay.example.com") != nil {
+			t.Fatalf("SNI %q: got %v, %v", sni, c, err)
+		}
+	}
+	if _, err := cfg.GetCertificate(ecdsaHello("relay.example.com", acme.ALPNProto)); err == nil {
+		t.Fatal("answered an ACME TLS-ALPN challenge on SMTP")
+	}
+
+	if _, err := m.Apply(Update{Settings: Settings{Mode: ModeOff}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.GetCertificate(ecdsaHello("relay.example.com")); err == nil {
+		t.Fatal("served a certificate with HTTPS off")
 	}
 }

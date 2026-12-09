@@ -13,6 +13,7 @@
     <h1>HTTPS</h1>
     <p class="muted">How this admin UI is served, on its usual port. Changes apply to new connections right away, without a restart.
       Alertmux is meant for a local network. For access from elsewhere, put it behind a reverse proxy or WAF and keep this setting off there.</p>
+    <p class="muted">The SMTP listener uses the same certificate for STARTTLS (and SMTPS when <code>SMTPS_PORT</code> is set). Turning HTTPS off also turns STARTTLS off.</p>
     <div id="pinned" class="callout warn hidden">HTTPS is set by <code>ADMIN_TLS</code> in the environment, so it can't be changed here. Remove <code>ADMIN_TLS</code> and restart to manage it on this page.</div>
 
     <section class="card">
@@ -29,7 +30,7 @@
           <label class="inline"><input type="radio" name="mode" value="custom"> Your own certificate (public CA, internal CA or self-signed)</label>
           <label class="inline"><input type="radio" name="mode" value="acme"> Let's Encrypt</label>
         </div>
-        <div id="off-warn" class="callout warn hidden">Without HTTPS, the admin password and destination credentials cross the network in clear text. Use this only behind a reverse proxy that handles HTTPS.</div>
+        <div id="off-warn" class="callout warn hidden">Without HTTPS, the admin password and destination credentials cross the network in clear text, and SMTP offers no STARTTLS. Use this only behind a reverse proxy that handles HTTPS.</div>
         <div id="self-hint" class="hint hidden">Browsers warn about a self-signed certificate until you trust it on each computer that opens this page. The certificate is ECDSA P-256 and renewed automatically.</div>
       </fieldset>
 

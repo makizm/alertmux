@@ -38,6 +38,18 @@ async function remove(u) {
   } catch (e) { toast(e.message, 'err'); }
 }
 
+// Say whether these passwords can cross the network in clear text.
+Promise.all([api('GET', '/api/settings'), api('GET', '/api/tls')]).then(([s, tls]) => {
+  let text = '';
+  if (tls.mode === 'off') {
+    text = 'HTTPS is off, so SMTP offers no STARTTLS and these passwords cross the network in clear text. Use unique passwords that aren\'t used anywhere else.';
+  } else if (!s.smtp.requireTlsForAuth) {
+    text = 'SMTP still accepts AUTH without STARTTLS, so a device that doesn\'t use it sends its password in clear text. Settings can require TLS before AUTH.';
+  }
+  $('#tls-warn').textContent = text;
+  $('#tls-warn').classList.toggle('hidden', !text);
+}).catch(() => {});
+
 $('#gen').addEventListener('click', () => { $('#u-pass').value = generatePassword(); });
 $('#add').addEventListener('submit', async (e) => {
   e.preventDefault();

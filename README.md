@@ -91,7 +91,8 @@ only inside that container, and you lose it when you remove the container to upg
    An install upgraded from a version without HTTPS keeps http:// until you turn HTTPS on under **HTTPS**.
 2. Go to **Destinations & routing**, add Microsoft 365 or Google Workspace, then click **Test**.
 3. In **Settings**, set the allowed client networks, the sender policy and the hostname.
-4. Point devices at `<host>:25`, with no TLS and no auth (or a relay user if you require AUTH).
+4. Point devices at `<host>:25`. With HTTPS on, the relay offers STARTTLS with the same certificate; devices
+   that require AUTH should use it (see [TLS for SMTP](docs/hosting.md#tls-for-smtp)).
 5. Use **Test send** to verify, then watch **Messages**.
 
 **Upgrading.** Settings, credentials and queued mail live in the `/data` volume and are kept, as long as
@@ -182,6 +183,7 @@ Environment variables (everything else is set in the UI):
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
 | `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
+| `SMTPS_PORT` | (unset) | Also listen for SMTPS (TLS from the first byte, usually 465) while HTTPS is on. Publish it too, e.g. `-p 465:465` |
 | `ADMIN_TLS` | (unset) | Pins the admin UI's HTTPS mode (`off` / `self-signed`) instead of the HTTPS page; also the way back in after a bad HTTPS setting |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
@@ -190,8 +192,9 @@ Logs: system events also go to stdout as JSON lines for your log collector.
 
 ## Current limits
 
-- **Inbound SMTP is plaintext only.** No STARTTLS or SMTPS yet, so SMTP AUTH passwords are sent in clear text. Restrict by
-  network. TLS is next on the roadmap.
+- **SMTP TLS needs HTTPS on.** STARTTLS and SMTPS use the admin UI's certificate, so with HTTPS off SMTP is
+  plaintext only. AUTH is accepted on plain connections too unless you turn on "Accept AUTH only over TLS" in Settings.
+- One SMTP port plus an optional SMTPS port; no separate submission port (587) yet.
 - Microsoft Graph caps messages at about 3 MB raw. Larger messages would need Graph's upload-session flow, or
   offloading attachments to S3 (see the [roadmap](docs/roadmap.md)).
 - Teams and Slack posts list attachment names but don't carry the files.

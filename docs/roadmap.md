@@ -2,10 +2,9 @@
 
 Planned work, roughly in priority order. Nothing here is implemented yet.
 
-## Inbound TLS
-- STARTTLS on the SMTP listener, and SMTPS (implicit TLS, usually port 465), using the certificate already
-  managed on the HTTPS page (self-signed, uploaded or Let's Encrypt).
-- Several listen ports at once (for example 25 plus 587).
+## SMTP listen ports
+- Several plain/STARTTLS ports at once (for example 25 plus 587), set in the UI. STARTTLS and SMTPS
+  (`SMTPS_PORT`) are done and use the HTTPS page's certificate.
 
 ## TODO: Offload attachments and images to an S3 bucket
 

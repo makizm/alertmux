@@ -29,7 +29,8 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
 ## Securing it
 
 Alertmux is meant to run on a local network, next to the devices that send it mail. It isn't hardened to
-face the internet: there is one admin password, no multi-factor sign-in, and SMTP has no TLS yet.
+face the internet: there is one admin password and no multi-factor sign-in, and SMTP TLS is opportunistic
+unless you require it (see [TLS for SMTP](#tls-for-smtp)).
 
 - Keep both ports on the local network. Don't publish the SMTP port or the admin UI port to the internet.
 - For access from other networks, use a VPN, or put the admin UI behind a reverse proxy or a web application
@@ -90,6 +91,24 @@ redirected, so the UI is never offered over HTTP.
 
 **Locked out?** For example, a certificate your browser refuses to accept. Set `ADMIN_TLS=self-signed` (or `off`) in `.env` and restart. That overrides the HTTPS page until you
 remove it again. While `ADMIN_TLS` is set, the page shows the setting but can't change it.
+
+## TLS for SMTP
+
+While HTTPS is on (any mode but Off), the SMTP listener offers **STARTTLS** with the same certificate as the
+admin UI: self-signed, your own, or Let's Encrypt. A certificate change applies to new connections right away;
+turning HTTPS on or off restarts the SMTP listener, which drops open SMTP sessions (devices retry).
+
+- **Names.** SMTP clients often send no server name (SNI). They get the certificate for the first name on the
+  HTTPS page, so put the name devices connect to first. With Let's Encrypt, SMTP only uses certificates for
+  the names on the HTTPS page and never answers the TLS-ALPN challenge; that stays on the HTTPS port.
+- **Require TLS before AUTH.** In **Settings**, "Accept AUTH only over TLS" advertises and accepts AUTH only
+  after STARTTLS (or on the SMTPS port), so relay user passwords never cross the network in clear text.
+  Devices then have to use STARTTLS and either trust the certificate or skip verification. It can't be turned
+  on while HTTPS is off; if HTTPS is turned off later, AUTH is unavailable until it is back on.
+- **SMTPS.** Set `SMTPS_PORT` (usually 465) to also accept TLS from the first byte, for devices that only
+  support "SSL" mode, and publish that port as well (with Compose, add `"465:465"` under `ports`). It follows
+  the same allowlist and PROXY protocol setting as the SMTP port, and listens only while HTTPS is on.
+- TLS 1.2 is the minimum, as on the HTTPS port.
 
 ## Backups
 

@@ -24,7 +24,9 @@
         <textarea id="s-nets" name="smtp.allowedNetworks" data-type="list" placeholder="One per line, e.g. 192.168.1.0/24"></textarea>
         <div class="hint">CIDR ranges or single IPs, one per line. Leave empty to accept any address. Only do that together with “Require SMTP AUTH”.</div>
         <p><label class="inline"><input type="checkbox" name="smtp.requireAuth" id="s-auth"> Require SMTP AUTH (relay users)</label></p>
-        <div id="auth-warn" class="callout warn hidden">TLS is not enabled yet, so SMTP AUTH passwords are sent in clear text. Use it only on trusted networks or a private link.</div>
+        <p><label class="inline"><input type="checkbox" name="smtp.requireTlsForAuth" id="s-auth-tls"> Accept AUTH only over TLS (after STARTTLS, or on the SMTPS port)</label></p>
+        <div class="hint">STARTTLS uses the admin UI's certificate from the <a href="/https">HTTPS</a> page and is offered while HTTPS is on. With this option, AUTH is advertised only after STARTTLS, so passwords never cross the network in clear text. Devices must then use STARTTLS, and trust the certificate or skip verification.</div>
+        <div id="auth-warn" class="callout warn hidden"></div>
         <div id="open-warn" class="callout err hidden">Empty network list without SMTP AUTH makes this an open relay. Anyone who can reach the port can send mail as your users.</div>
         <p><label class="inline"><input type="checkbox" name="smtp.proxyProtocol"> Expect PROXY protocol header</label></p>
         <div class="hint">Enable only behind a load balancer that sends PROXY protocol (e.g. AWS NLB, Cloudflare Spectrum), so the real client IP is used for the allowlist.</div>
