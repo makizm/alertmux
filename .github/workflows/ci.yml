@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, so newly published Go vulnerabilities show up even without new commits.
+  schedule:
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -19,6 +22,8 @@ jobs:
       - run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test -race ./...
+      # Reports only vulnerabilities in code the binary actually calls (standard library and modules).
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   docker:
     # Build the image (no push) on every change, so a broken Dockerfile is caught before a release.

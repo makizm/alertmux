@@ -212,7 +212,7 @@ Recipients containing `throttle` get a 429, and recipients containing `denied` g
 
 ### Releasing
 
-CI (`.github/workflows/ci.yml`) checks formatting, runs `go vet` and the tests, and builds and smoke-tests the image on every push and pull request.
+CI (`.github/workflows/ci.yml`) checks formatting, runs `go vet`, the tests and `govulncheck`, and builds and smoke-tests the image on every push and pull request. It also runs weekly, so newly published Go vulnerabilities show up without new commits.
 `.github/workflows/release.yml` publishes the image: every push to `main` updates `:edge`, and a version tag publishes a release:
 
 ```bash
