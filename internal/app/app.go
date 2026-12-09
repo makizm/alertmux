@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -46,7 +47,11 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	reg := destinations.NewRegistry(st, opts.HTTPClient)
 	rl := relay.New(st, reg)
 	ln := smtpd.New(st, rl, b)
-	handler := httpapi.New(cfg, httpapi.Deps{Store: st, Registry: reg, Relay: rl, Listener: ln}, b, web.Public)
+	ui := web.Public
+	if cfg.UIDir != "" {
+		ui = os.DirFS(cfg.UIDir)
+	}
+	handler := httpapi.New(cfg, httpapi.Deps{Store: st, Registry: reg, Relay: rl, Listener: ln}, b, ui)
 	return &App{
 		Config: cfg, Bus: b, Store: st, Registry: reg, Relay: rl, Listener: ln,
 		HTTP: &http.Server{Handler: handler, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute},

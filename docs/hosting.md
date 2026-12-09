@@ -16,9 +16,8 @@ listen on TCP 25 and isn't supported.
 | Docker / VM (self-hosted) | yes | volume | `docker compose up -d` |
 | AWS ECS on Fargate | yes, via a **Network Load Balancer** TCP listener | EFS | Enable NLB *proxy protocol v2* and turn on “Expect PROXY protocol header” in Settings to see real client IPs. |
 | Azure Container Apps | yes, **TCP ingress** (needs a VNet-integrated environment) | Azure Files | Set `exposedPort: 25`, `targetPort: 25`. Keep `minReplicas: 1`. |
-| GCP | GKE (Autopilot) `LoadBalancer` Service, or Compute Engine VM | Persistent Disk | Cloud Run can't accept raw TCP. |
-| Kubernetes (any) | `Service` of type `LoadBalancer`/`NodePort` | PVC | Pods can't bind <1024 as non-root, so set `SMTP_PORT=2525` and map Service port 25 → 2525. |
-| Cloudflare Containers | not practical yet. Public inbound TCP to Workers/Containers is beta-only, and custom TCP ports through Spectrum need an **Enterprise plan + Spectrum add-on** (as does PROXY protocol for the client IP). | container disk is ephemeral | Not supported. |
+| GCP | Compute Engine VM running Docker | Persistent Disk | Cloud Run can't accept raw TCP. |
+| Cloudflare Containers | no: public inbound TCP needs Spectrum (Enterprise) | ephemeral disk | Not supported. |
 
 ## Single replica
 
@@ -34,11 +33,28 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
   or a TLS-terminating TCP proxy until TLS support lands.
 - Put the admin UI behind HTTPS (reverse proxy, ALB, Container Apps HTTP ingress) and set `TRUST_PROXY=true`.
   Don't publish 8080 to the internet.
-- Set `SECRET_KEY` explicitly, from a file or secret store (`.env`, `--env-file`, a Kubernetes Secret, a
-  task definition secret) rather than generating it on the command line, and back it up together with `/data`.
+- Set `SECRET_KEY` explicitly, from a file or secret store (`.env`, `--env-file`, a task definition
+  secret) rather than generating it on the command line, and back it up together with `/data`.
   Every new container, including after an upgrade, must get the same key, or stored credentials can't be decrypted.
 
 ## Backups
 
-Stop the container, or use `sqlite3 /data/relay.db ".backup /backup/relay.db"`, then copy `/data/relay.db`,
-`/data/secret.key` (if you didn't set `SECRET_KEY`) and, optionally, `/data/spool/` (queued message bodies).
+The image is a single static binary with no shell or `sqlite3`, so take backups from outside the container.
+Stop the relay, archive the volume with a throwaway container, then start it again:
+
+```bash
+docker stop alertmux
+```
+```bash
+docker run --rm -v alertmux-data:/data:ro -v "$PWD":/backup busybox tar czf /backup/alertmux-data.tgz -C /data .
+```
+```bash
+docker start alertmux
+```
+
+With Compose, use `docker compose stop` / `start`, and the volume is named `<project>_relay-data`
+(`docker volume ls` shows it). Devices retry while the relay is stopped, so mail is only delayed.
+
+The archive holds `relay.db` (settings, credentials, message log), `secret.key` (if you didn't set
+`SECRET_KEY`) and `spool/` (queued message bodies). Keep it as safe as the key: together they decrypt the
+stored credentials.

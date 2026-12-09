@@ -60,7 +60,7 @@ type Server struct {
 func New(cfg config.Config, deps Deps, b *bus.Bus, ui fs.FS) *Server {
 	rt := &Router{}
 	apiRoutes(rt, deps)
-	return &Server{cfg: cfg, deps: deps, auth: NewAuth(cfg.SecretKey, cfg.AdminPassword), router: rt, bus: b, static: newStaticFiles(ui)}
+	return &Server{cfg: cfg, deps: deps, auth: NewAuth(cfg.SecretKey, cfg.AdminPassword), router: rt, bus: b, static: newStaticFiles(ui, cfg.UIDir != "")}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -261,25 +261,39 @@ type staticFile struct {
 	ext  string
 }
 
-// staticFiles serves the embedded UI. Every response revalidates (cheap 304s), so a new version of the UI is
-// picked up right after an upgrade.
-type staticFiles struct{ files map[string]staticFile }
+// staticFiles serves the admin UI. Every response revalidates (cheap 304s), so a new version of the UI is
+// picked up right after an upgrade. The embedded UI is loaded into memory once; in live mode (UI_DIR) each request
+// reads the file from disk, so edits show up on a refresh.
+type staticFiles struct {
+	ui    fs.FS
+	live  bool
+	files map[string]staticFile
+}
 
-func newStaticFiles(ui fs.FS) *staticFiles {
-	sf := &staticFiles{files: map[string]staticFile{}}
+func newStaticFiles(ui fs.FS, live bool) *staticFiles {
+	sf := &staticFiles{ui: ui, live: live, files: map[string]staticFile{}}
+	if live {
+		return sf
+	}
 	_ = fs.WalkDir(ui, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		data, err := fs.ReadFile(ui, p)
-		if err != nil {
-			return err
+		if f, ok := loadStatic(ui, p); ok {
+			sf.files["/"+p] = f
 		}
-		sum := sha256.Sum256(data)
-		sf.files["/"+p] = staticFile{data: data, etag: `W/"` + hex.EncodeToString(sum[:8]) + `"`, ext: path.Ext(p)}
 		return nil
 	})
 	return sf
+}
+
+func loadStatic(ui fs.FS, p string) (staticFile, bool) {
+	data, err := fs.ReadFile(ui, p)
+	if err != nil {
+		return staticFile{}, false
+	}
+	sum := sha256.Sum256(data)
+	return staticFile{data: data, etag: `W/"` + hex.EncodeToString(sum[:8]) + `"`, ext: path.Ext(p)}, true
 }
 
 // resolve maps a URL path to a file ("/messages" → /messages.html, "/" → /index.html).
@@ -290,6 +304,14 @@ func (sf *staticFiles) resolve(p string) (staticFile, bool) {
 	p = path.Clean(p)
 	if path.Ext(p) == "" {
 		p += ".html"
+	}
+	if sf.live {
+		// fs.ValidPath rejects "..", so a live UI_DIR can't be escaped.
+		name := strings.TrimPrefix(p, "/")
+		if !fs.ValidPath(name) {
+			return staticFile{}, false
+		}
+		return loadStatic(sf.ui, name)
 	}
 	f, ok := sf.files[p]
 	return f, ok
