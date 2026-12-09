@@ -32,10 +32,54 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
 - Inbound SMTP is plain text for now (no STARTTLS/SMTPS). Use it on trusted networks, a VPN or private link,
   or a TLS-terminating TCP proxy until TLS support lands.
 - Put the admin UI behind HTTPS (reverse proxy, ALB, Container Apps HTTP ingress) and set `TRUST_PROXY=true`.
+  On a Docker host, the [Traefik overlay](#https-with-traefik) does this for you.
   Don't publish 8080 to the internet.
 - Set `SECRET_KEY` explicitly, from a file or secret store (`.env`, `--env-file`, a task definition
   secret) rather than generating it on the command line, and back it up together with `/data`.
   Every new container, including after an upgrade, must get the same key, or stored credentials can't be decrypted.
+
+## HTTPS with Traefik
+
+On a Docker host, `docker-compose.traefik.yml` adds [Traefik](https://traefik.io/traefik/) in front of the
+admin UI. Traefik gets a certificate from Let's Encrypt and renews it, redirects HTTP to HTTPS, and adds HSTS
+and other security headers. With it, port 8080 is no longer published on the host, and the relay is run with
+`TRUST_PROXY=true` and `COOKIE_SECURE=always`. SMTP on port 25 still goes straight to the relay.
+
+You need:
+
+- A DNS name for the admin UI (for example `alertmux.example.com`) that resolves to the host.
+- Ports 80 and 443 open to the internet, so Let's Encrypt can check that you control the name.
+  Port 443 is used for the TLS-ALPN challenge, and port 80 only redirects to HTTPS.
+
+Download the overlay next to `docker-compose.yml`:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/makizm/alertmux/main/docker-compose.traefik.yml
+```
+
+Set these in `.env`. The `COMPOSE_FILE` line makes plain `docker compose` commands use both files:
+
+```
+COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml
+ADMIN_DOMAIN=alertmux.example.com
+ACME_EMAIL=you@example.com
+```
+
+Then start it, and open `https://alertmux.example.com`:
+
+```bash
+docker compose up -d
+```
+
+The first certificate can take up to a minute. Until then Traefik serves a self-signed one.
+`docker compose logs traefik` shows ACME errors, such as DNS that doesn't point at the host yet or a
+blocked port 443. While you test, set
+`ACME_CA_SERVER=https://acme-staging-v02.api.letsencrypt.org/directory` to avoid Let's Encrypt's rate
+limits. Its certificates aren't trusted by browsers, so remove the setting and delete the `traefik-certs`
+volume when you are done.
+
+Certificates are stored in the `traefik-certs` volume. Traefik reads the Docker socket (read-only) to find
+the relay, and only exposes containers labelled `traefik.enable=true`.
 
 ## Backups
 

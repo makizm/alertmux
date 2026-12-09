@@ -1,0 +1,57 @@
+# Optional overlay: Traefik in front of the admin UI, with HTTPS from Let's Encrypt.
+#
+# Set ADMIN_DOMAIN and ACME_EMAIL in .env, point the domain's DNS at this host, open ports 80 and 443,
+# then run every compose command with both files:
+#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
+# or add COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml to .env and use plain `docker compose`.
+#
+# The admin UI is then served only through Traefik: port 8080 is no longer published on the host.
+# SMTP (port 25) is plain TCP and still goes straight to the relay.
+services:
+  relay:
+    ports: !override
+      - "${SMTP_HOST_PORT:-25}:25"
+    environment:
+      # Only Traefik can reach port 8080 now, so its X-Forwarded-* headers can be trusted.
+      TRUST_PROXY: "true"
+      COOKIE_SECURE: always
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.alertmux.rule=Host(`${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}`)
+      - traefik.http.routers.alertmux.entrypoints=websecure
+      - traefik.http.routers.alertmux.tls.certresolver=letsencrypt
+      - traefik.http.routers.alertmux.middlewares=alertmux-headers
+      - traefik.http.middlewares.alertmux-headers.headers.stsSeconds=31536000
+      - traefik.http.middlewares.alertmux-headers.headers.contentTypeNosniff=true
+      - traefik.http.middlewares.alertmux-headers.headers.frameDeny=true
+      - traefik.http.middlewares.alertmux-headers.headers.referrerPolicy=same-origin
+      - traefik.http.services.alertmux.loadbalancer.server.port=8080
+
+  traefik:
+    image: ${TRAEFIK_IMAGE:-traefik:v3}
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedByDefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?set ACME_EMAIL in .env}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.caserver=${ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --global.sendAnonymousUsage=false
+      - --log.level=INFO
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # Read-only: Traefik only reads container labels. Only containers labelled traefik.enable=true are exposed.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik-certs:/letsencrypt
+    depends_on:
+      - relay
+
+volumes:
+  traefik-certs:
