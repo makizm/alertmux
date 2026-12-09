@@ -1,7 +1,8 @@
 // Package admintls serves the admin UI over HTTPS on its usual port, with a generated self-signed
 // certificate (the default) or one you upload. The certificate is chosen in the UI and switches without a
 // restart. HTTPS is turned off only by HTTPS=off in the environment, for running behind a reverse proxy
-// that handles HTTPS; HTTPS=self-signed is the way back in after a bad uploaded certificate.
+// that handles HTTPS; HTTPS=self-signed is the way back in after a bad uploaded certificate. The SMTP
+// listener serves the same certificate for STARTTLS and SMTPS whatever the mode (see SMTPConfig).
 //
 // There is no ACME (Let's Encrypt) support: Alertmux is self-hosted for internal use, where Let's Encrypt's
 // HTTP and TLS checks can't reach it. DNS-01 could, and can be added if there is demand.
@@ -93,7 +94,8 @@ type Manager struct {
 	self   *tls.Certificate
 	custom *tls.Certificate
 
-	cfg *tls.Config
+	cfg     *tls.Config
+	smtpCfg *tls.Config
 }
 
 // New loads the stored settings. A database without them gets self-signed, which is then stored. pinned
@@ -104,6 +106,10 @@ func New(st *store.Store, pinned string) (*Manager, error) {
 		MinVersion:     tls.VersionTLS12,
 		NextProtos:     []string{"h2", "http/1.1"},
 		GetCertificate: m.getCertificate,
+	}
+	m.smtpCfg = &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: m.smtpCertificate,
 	}
 	set := Settings{Mode: ModeSelfSigned, Names: []string{}}
 	if raw, ok := st.GetKV(kvSettings, false); ok {
@@ -162,9 +168,8 @@ func (m *Manager) activate(set Settings) {
 		m.event("error", "tls.error", "Unknown HTTPS mode "+m.mode+". Serving a self-signed certificate instead.")
 		m.mode = ModeSelfSigned
 	}
-	if m.mode != ModeOff {
-		m.ensureSelfSigned()
-	}
+	// Also with HTTPS=off: SMTP's STARTTLS uses the self-signed certificate then.
+	m.ensureSelfSigned()
 }
 
 // ensureSelfSigned loads or (re)generates the self-signed certificate, which is served in self-signed mode and
@@ -203,6 +208,26 @@ func (m *Manager) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	}
 	return m.selfSigned(), nil
 }
+
+// smtpCertificate picks the certificate for an SMTP connection: the one the admin UI serves. With HTTPS=off
+// (the admin UI behind a reverse proxy) SMTP still has TLS: the uploaded certificate if the HTTPS page is set
+// to it, otherwise the self-signed one.
+func (m *Manager) smtpCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	m.mu.RLock()
+	mode, custom := m.mode, m.custom
+	if mode == ModeOff {
+		mode = m.set.Mode
+	}
+	m.mu.RUnlock()
+	if mode == ModeCustom && custom != nil {
+		return custom, nil
+	}
+	return m.selfSigned(), nil
+}
+
+// SMTPConfig is the TLS configuration for STARTTLS and SMTPS: the admin UI's certificate, without the HTTP
+// protocols. Unlike the admin UI, it never turns TLS off.
+func (m *Manager) SMTPConfig() *tls.Config { return m.smtpCfg }
 
 func (m *Manager) selfSigned() *tls.Certificate {
 	m.mu.RLock()

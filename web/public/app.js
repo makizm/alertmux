@@ -199,7 +199,9 @@ function renderListener(s) {
   if (!el) return;
   fill(el,
     h('span', { class: `dot ${s.running ? 'ok' : 'err'}` }),
-    s.running ? `SMTP listening on :${s.port}` : `SMTP stopped${s.error ? ': ' + s.error : ''}`,
+    s.running
+      ? `SMTP listening on :${s.port}${s.tls ? ' (STARTTLS)' : ''}${s.smtpsPort ? `, SMTPS :${s.smtpsPort}` : ''}`
+      : `SMTP stopped${s.error ? ': ' + s.error : ''}`,
   );
 }
 

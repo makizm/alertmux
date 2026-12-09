@@ -7,7 +7,7 @@ const form = $('#settings');
 function updateHints() {
   const v = readForm(form);
   $('#fixed-box').classList.toggle('hidden', v.sender.mode !== 'fixed');
-  $('#auth-warn').classList.toggle('hidden', !v.smtp.requireAuth);
+  $('#auth-warn').classList.toggle('hidden', !v.smtp.requireAuth || v.smtp.requireTlsForAuth);
   $('#open-warn').classList.toggle('hidden', v.smtp.allowedNetworks.length > 0 || v.smtp.requireAuth);
 }
 

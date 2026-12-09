@@ -18,7 +18,9 @@ type Config struct {
 	HTTPHost string
 	HTTPPort int
 	// SMTPPort is the port the SMTP listener binds inside the container (not editable in the admin UI).
-	SMTPPort      int
+	SMTPPort int
+	// SMTPSPort, when not 0, also listens for SMTPS (TLS from the first byte, usually port 465).
+	SMTPSPort     int
 	AdminPassword string
 	SecretKey     string
 	// CookieSecure: "auto" sets the Secure cookie flag when the request arrived over HTTPS
@@ -102,6 +104,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	smtpsPort, err := portEnv("SMTPS_PORT", 0)
+	if err != nil {
+		return Config{}, err
+	}
 	httpsEnv := os.Getenv("HTTPS")
 	if httpsEnv != "" && httpsEnv != "off" && httpsEnv != "self-signed" {
 		return Config{}, errors.New("HTTPS (admin UI) must be off or self-signed, or unset to serve HTTPS as set on the HTTPS page")
@@ -119,6 +125,7 @@ func Load() (Config, error) {
 		HTTPHost:      httpHost,
 		HTTPPort:      httpPort,
 		SMTPPort:      smtpPort,
+		SMTPSPort:     smtpsPort,
 		AdminPassword: adminPassword,
 		SecretKey:     secretKey,
 		CookieSecure:  cookieSecure,
