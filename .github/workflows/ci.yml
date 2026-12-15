@@ -70,8 +70,11 @@ jobs:
       - name: Smoke test
         run: |
           docker run -d --name alertmux -e ADMIN_PASSWORD=ci-password-123 -p 8080:8080 -p 2525:25 alertmux:ci
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/healthz && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8080/healthz
+          # A new install serves the admin UI over HTTPS with a self-signed certificate (hence -k), and
+          # plain HTTP to that port gets 400.
+          for i in $(seq 1 30); do curl -fsSk https://127.0.0.1:8080/healthz && break; sleep 1; done
+          curl -fsSk https://127.0.0.1:8080/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 400
           # No destination is configured yet, so the relay must answer with a temporary 451.
           # Paced so each command follows the previous reply.
           { sleep 1; printf 'EHLO ci\r\n'; sleep 0.5; printf 'MAIL FROM:<a@example.com>\r\n'; sleep 0.5
