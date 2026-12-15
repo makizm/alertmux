@@ -65,8 +65,8 @@ docker compose up -d
 ```
 
 Alertmux is meant to run on a local network. A new install serves the admin UI over HTTPS with a
-self-signed certificate, so your browser warns until you trust it. To use your own certificate or Let's
-Encrypt, see [HTTPS for the admin UI](docs/hosting.md#https-for-the-admin-ui).
+self-signed certificate, so your browser warns until you trust it. To use your own certificate
+instead, see [HTTPS for the admin UI](docs/hosting.md#https-for-the-admin-ui).
 
 **With plain Docker:** write the settings to an env file first, so the key is saved before the
 container starts and you can pass the same file again when you upgrade:

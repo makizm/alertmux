@@ -27,7 +27,6 @@
           <label class="inline"><input type="radio" name="mode" value="off"> Off: plain HTTP</label>
           <label class="inline"><input type="radio" name="mode" value="self-signed"> Self-signed certificate, generated here</label>
           <label class="inline"><input type="radio" name="mode" value="custom"> Your own certificate (public CA, internal CA or self-signed)</label>
-          <label class="inline"><input type="radio" name="mode" value="acme"> Let's Encrypt</label>
         </div>
         <div id="off-warn" class="callout warn hidden">Without HTTPS, the admin password and destination credentials cross the network in clear text. Use this only behind a reverse proxy that handles HTTPS.</div>
         <div id="self-hint" class="hint hidden">Browsers warn about a self-signed certificate until you trust it on each computer that opens this page. The certificate is ECDSA P-256 and renewed automatically.</div>
@@ -48,16 +47,6 @@
         <label for="t-key">Private key (PEM, unencrypted)</label>
         <textarea id="t-key" name="keyPem" class="tall" spellcheck="false" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
         <div class="hint">Leave both empty to keep the stored certificate. The key is stored encrypted with <code>SECRET_KEY</code> and never shown again. ECDSA P-256 keys are recommended.</div>
-      </fieldset>
-
-      <fieldset id="acme-box" class="hidden">
-        <legend>Let's Encrypt</legend>
-        <div class="callout">Let's Encrypt must reach this server on port 443 from the internet under each name above (TLS-ALPN challenge; port 80 isn't used). Publish the admin UI port as 443, or forward 443 to it.
-          On a local network without that, use your own certificate instead. Until a certificate is issued, the self-signed one is served.</div>
-        <label for="t-email">Contact email (optional)</label>
-        <input type="email" id="t-email" name="acmeEmail" placeholder="you@example.com">
-        <p><label class="inline"><input type="checkbox" name="acmeStaging"> Use the staging CA (for testing; browsers don't trust its certificates)</label></p>
-        <p><label class="inline"><input type="checkbox" name="acceptTerms" id="t-terms"> I accept the <a href="https://letsencrypt.org/repository/" target="_blank" rel="noopener">Let's Encrypt Subscriber Agreement</a></label></p>
       </fieldset>
 
       <div id="warnings" class="callout warn hidden"></div>

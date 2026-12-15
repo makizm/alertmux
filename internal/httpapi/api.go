@@ -283,11 +283,9 @@ func apiRoutes(rt *Router, d Deps) {
 		certPEM, _ := body["certPem"].(string)
 		keyPEM, _ := body["keyPem"].(string)
 		u := admintls.Update{Settings: admintls.Settings{
-			Mode:        str(body["mode"], 20),
-			Names:       strList(body["names"]),
-			ACMEEmail:   str(body["acmeEmail"], 254),
-			ACMEStaging: body["acmeStaging"] == true,
-		}, AcceptTerms: body["acceptTerms"] == true, CertPEM: certPEM, KeyPEM: keyPEM}
+			Mode:  str(body["mode"], 20),
+			Names: strList(body["names"]),
+		}, CertPEM: certPEM, KeyPEM: keyPEM}
 		warnings, err := d.TLS.Apply(u)
 		var ue *admintls.UserError
 		if errors.As(err, &ue) {

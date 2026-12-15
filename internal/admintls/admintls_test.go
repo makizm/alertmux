@@ -58,6 +58,25 @@ func TestCheckUpload(t *testing.T) {
 	}
 }
 
+func TestUnknownStoredModeFallsBack(t *testing.T) {
+	st, err := store.Open(t.TempDir(), secrets.NewBox("k"), 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// For example "acme", saved by a pre-release build that had Let's Encrypt.
+	if err := st.SetKV(kvSettings, `{"mode":"acme","names":["relay.example.com"]}`, false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(st, "", ModeOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Mode() != ModeSelfSigned || !m.Enabled() || m.selfSigned().Leaf.VerifyHostname("relay.example.com") != nil {
+		t.Fatalf("mode %q: want HTTPS with a self-signed certificate for the stored names", m.Mode())
+	}
+}
+
 func TestSelfSignedRenewal(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.Open(dir, secrets.NewBox("k"), 25, nil)

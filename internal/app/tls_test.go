@@ -180,10 +180,9 @@ func TestAdminHTTPS(t *testing.T) {
 		}
 	})
 
-	t.Run("Let's Encrypt needs public names and the agreement", func(t *testing.T) {
-		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "acme", "names": []string{"10.0.0.5"}})
-		details := fmt.Sprint(out["details"])
-		if res.StatusCode != 400 || !strings.Contains(details, "public DNS names") || !strings.Contains(details, "Subscriber Agreement") {
+	t.Run("modes other than off, self-signed and custom are refused", func(t *testing.T) {
+		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "acme", "names": []string{"relay.example.com"}})
+		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "Unknown HTTPS mode") {
 			t.Fatalf("got %d %v", res.StatusCode, out)
 		}
 	})

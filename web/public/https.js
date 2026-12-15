@@ -17,7 +17,7 @@ function certDetails(c) {
 }
 
 function render(st) {
-  fillForm(form, { ...st, certPem: '', keyPem: '', acceptTerms: st.mode === 'acme' });
+  fillForm(form, { ...st, certPem: '', keyPem: '' });
   $('#pinned').classList.toggle('hidden', !st.pinnedBy);
   for (const el of form.elements) el.disabled = !!st.pinnedBy;
   fill($('#current'), st.certificate ? certDetails(st.certificate) : 'None: the admin UI is served over plain HTTP.');
@@ -33,12 +33,9 @@ function update() {
   $('#self-hint').classList.toggle('hidden', mode !== 'self-signed');
   $('#names-box').classList.toggle('hidden', mode === 'off');
   $('#custom-box').classList.toggle('hidden', mode !== 'custom');
-  $('#acme-box').classList.toggle('hidden', mode !== 'acme');
-  $('#names-hint').textContent = mode === 'acme'
-    ? 'Public DNS names that point at this server, one per line. A certificate is requested for each.'
-    : mode === 'custom'
-      ? 'One per line. Used to check that your certificate covers them.'
-      : 'One per line. The self-signed certificate covers them; with none, it covers only localhost.';
+  $('#names-hint').textContent = mode === 'custom'
+    ? 'One per line. Used to check that your certificate covers them.'
+    : 'One per line. The self-signed certificate covers them; with none, it covers only localhost.';
 }
 
 form.addEventListener('input', update);
