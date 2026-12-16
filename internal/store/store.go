@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -173,6 +174,9 @@ type Store struct {
 	box         *secrets.Box
 	defaultPort int
 	bus         *bus.Bus
+	// statusMu serializes RefreshMessageStatus. Its read of the deliveries and its write of the message are
+	// separate statements, so without it two deliveries finishing together could leave a stale status behind.
+	statusMu sync.Mutex
 }
 
 func Open(dataDir string, box *secrets.Box, defaultSMTPPort int, b *bus.Bus) (*Store, error) {
@@ -776,6 +780,8 @@ func (s *Store) RetryMessage(id string) (bool, error) {
 
 // RefreshMessageStatus recomputes the message's overall status from its deliveries and broadcasts it.
 func (s *Store) RefreshMessageStatus(id string) *MessageRow {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
 	ds, err := s.ListDeliveries(id)
 	if err == nil && len(ds) > 0 {
 		has := func(st string) bool {
