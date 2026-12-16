@@ -15,9 +15,6 @@
       <fieldset>
         <legend>SMTP listener</legend>
         <p><label class="inline"><input type="checkbox" name="smtp.enabled"> Accept SMTP connections</label></p>
-        <label for="s-port">Port</label>
-        <input type="number" id="s-port" name="smtp.port" min="1" max="65535">
-        <div class="hint">25 is standard for relays. Inside Docker, map the host port to this one. Changes restart the listener immediately.</div>
         <label for="s-bind">Bind address</label>
         <input type="text" id="s-bind" name="smtp.bindAddress">
         <label for="s-host">Hostname</label>

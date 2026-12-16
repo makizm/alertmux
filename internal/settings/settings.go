@@ -11,8 +11,10 @@ import (
 )
 
 type SMTP struct {
-	Enabled     bool   `json:"enabled"`
-	Port        int    `json:"port"`
+	Enabled bool `json:"enabled"`
+	// Port comes from SMTP_PORT and is not editable in the UI: in Docker the published host port is set by
+	// the port mapping, so changing the in-container port would only break that mapping.
+	Port        int    `json:"-"`
 	BindAddress string `json:"bindAddress"`
 	// Hostname is used in the SMTP banner and EHLO response.
 	Hostname string `json:"hostname"`
@@ -138,6 +140,7 @@ func Merge(base Settings, patch map[string]any) (Settings, []string) {
 	var out Settings
 	b, _ = json.Marshal(doc)
 	_ = json.Unmarshal(b, &out)
+	out.SMTP.Port = base.SMTP.Port
 	if out.SMTP.AllowedNetworks == nil {
 		out.SMTP.AllowedNetworks = []string{}
 	}
@@ -160,7 +163,6 @@ func Validate(s Settings) []string {
 			errs = append(errs, fmt.Sprintf("%s must be a whole number between %d and %d", label, min, max))
 		}
 	}
-	num(s.SMTP.Port, 1, 65535, "SMTP port")
 	num(s.SMTP.MaxMessageMb, 1, 150, "Max message size (MB)")
 	num(s.SMTP.MaxRecipients, 1, 1000, "Max recipients")
 	num(s.Delivery.MaxAttempts, 1, 100, "Max attempts")
