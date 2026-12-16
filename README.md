@@ -1,6 +1,4 @@
-<img src="docs/brand/alertmux-mark.svg" alt="Alertmux logo" width="80" height="80" align="right">
-
-# Alertmux
+# <img src="docs/brand/alertmux-mark.svg" alt="" width="40" height="40" align="absmiddle"> Alertmux
 
 Alertmux is an SMTP relay for printers, scanners, NAS boxes, UPSes and legacy apps that can only speak plain SMTP.
 It accepts mail on port 25 (or any port) and delivers it upstream with **OAuth2**:
