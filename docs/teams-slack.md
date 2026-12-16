@@ -66,7 +66,7 @@ Errors:
 
 ## Testing locally
 
-`scripts/mock-graph.ts` also mocks both services:
+The local mock (`go run ./cmd/mockupstream`) also mocks both services:
 
 - **Teams:** webhook URL `http://127.0.0.1:4010/teams/alerts`
 - **Slack webhook:** `http://127.0.0.1:4010/slack/alerts`
