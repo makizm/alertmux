@@ -198,20 +198,39 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mock.Close()
-	smtpPort := freePort(t)
-	cfg := config.Config{DataDir: t.TempDir(), HTTPHost: "127.0.0.1", HTTPPort: 0, SMTPPort: smtpPort,
-		AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never", AdminTLS: "off"}
-	a, err := New(cfg, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := a.Start()
-	if err != nil {
-		t.Fatal(err)
+	// freePort closes its probe before the app binds the port, so another process can take it in between.
+	// The listener does not retry a failed bind, so start over on a fresh port when that happens.
+	var (
+		a        *App
+		port     int
+		smtpPort int
+		cfg      config.Config
+	)
+	for try := 1; ; try++ {
+		smtpPort = freePort(t)
+		cfg = config.Config{DataDir: t.TempDir(), HTTPHost: "127.0.0.1", HTTPPort: 0, SMTPPort: smtpPort,
+			AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never", AdminTLS: "off"}
+		if a, err = New(cfg, Options{}); err != nil {
+			t.Fatal(err)
+		}
+		if port, err = a.Start(); err != nil {
+			t.Fatal(err)
+		}
+		st := a.Listener.Status()
+		if st.Running {
+			break
+		}
+		a.Stop()
+		if try == 3 {
+			msg := "unknown error"
+			if st.Error != nil {
+				msg = *st.Error
+			}
+			t.Fatalf("SMTP listener did not start: %s", msg)
+		}
 	}
 	defer a.Stop()
 	e := &env{t: t, app: a, base: fmt.Sprintf("http://127.0.0.1:%d", port), smtp: fmt.Sprintf("127.0.0.1:%d", smtpPort), mock: mock}
-	waitFor(t, 5*time.Second, func() bool { return a.Listener.Status().Running })
 
 	var m365 string
 
