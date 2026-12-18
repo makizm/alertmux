@@ -135,6 +135,11 @@ func checkUpload(certPEM, keyPEM string, names []string, now time.Time) (pair *t
 	}
 	pair, err = loadPair(certPEM, keyPEM)
 	if err != nil {
+		if strings.Contains(err.Error(), "invalid ECDSA parameters") {
+			// LibreSSL (macOS's openssl) writes EC keys with the curve spelled out, which Go doesn't accept.
+			return nil, nil, userErr("The EC private key spells out its curve instead of naming it, which macOS's openssl " +
+				"does by default. Make the key again with -pkeyopt ec_param_enc:named_curve added to the openssl command.")
+		}
 		return nil, nil, userErr("Certificate and key don't load: %v", err)
 	}
 	leaf := pair.Leaf

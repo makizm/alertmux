@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -46,8 +47,13 @@ func TestCheckUpload(t *testing.T) {
 	weakCert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	weakKey := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}))
 
+	// Made by macOS's openssl (LibreSSL), which spells out the curve unless told ec_param_enc:named_curve.
+	explicitCert, _ := os.ReadFile("testdata/explicit-ec-cert.pem")
+	explicitKey, _ := os.ReadFile("testdata/explicit-ec-key.pem")
+
 	for _, c := range []struct{ name, cert, key, want string }{
 		{"empty", "", "", "Paste both"},
+		{"EC key with explicit curve", string(explicitCert), string(explicitKey), "ec_param_enc:named_curve"},
 		{"encrypted key", certPEM, "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----", "encrypted"},
 		{"not PEM", "MIIB...", keyPEM, "PEM format"},
 		{"weak RSA", weakCert, weakKey, "2048 bits"},

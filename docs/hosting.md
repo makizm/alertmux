@@ -70,7 +70,7 @@ with `SECRET_KEY`. It never shows the key again. To renew, paste the new pair. E
 To make a self-signed one yourself, for example to test this mode:
 
 ```bash
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 730 -subj "/CN=alertmux.example.com" -addext "subjectAltName=DNS:alertmux.example.com" -keyout key.pem -out cert.pem
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -pkeyopt ec_param_enc:named_curve -nodes -days 730 -subj "/CN=alertmux.example.com" -addext "subjectAltName=DNS:alertmux.example.com" -keyout key.pem -out cert.pem
 ```
 
 **No Let's Encrypt.** Alertmux is self-hosted for internal use, where Let's Encrypt can't reach it to check a
