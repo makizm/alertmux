@@ -86,7 +86,8 @@ only inside that container, and you lose it when you remove the container to upg
 **First steps**
 
 1. Open https://localhost:8080, accept the self-signed certificate, and sign in with `ADMIN_PASSWORD`.
-   An install upgraded from a version without HTTPS keeps http:// until you turn HTTPS on under **HTTPS**.
+   This includes installs upgraded from a version without HTTPS: bookmarks and health checks need https://.
+   Behind a reverse proxy that handles HTTPS, start the container with `ADMIN_TLS=off` instead.
 2. Go to **Destinations & routing**, add Microsoft 365 or Google Workspace, then click **Test**.
 3. In **Settings**, set the allowed client networks, the sender policy and the hostname.
 4. Point devices at `<host>:25`, with no TLS and no auth (or a relay user if you require AUTH).
@@ -180,7 +181,7 @@ Environment variables (everything else is set in the UI):
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
 | `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
-| `ADMIN_TLS` | (unset) | Pins the admin UI's HTTPS mode (`off` / `self-signed`) instead of the HTTPS page; also the way back in after a bad HTTPS setting |
+| `ADMIN_TLS` | (unset) | `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the HTTPS page's setting, the way back in after a bad uploaded certificate. Unset: HTTPS as set on the HTTPS page (self-signed by default) |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 

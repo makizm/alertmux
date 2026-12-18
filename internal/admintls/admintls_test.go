@@ -74,12 +74,23 @@ func TestUnknownStoredModeFallsBack(t *testing.T) {
 	if err := st.SetKV(kvSettings, `{"mode":"acme","names":["relay.example.com"]}`, false); err != nil {
 		t.Fatal(err)
 	}
-	m, err := New(st, "", ModeOff)
+	m, err := New(st, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.Mode() != ModeSelfSigned || !m.Enabled() || m.selfSigned().Leaf.VerifyHostname("relay.example.com") != nil {
 		t.Fatalf("mode %q: want HTTPS with a self-signed certificate for the stored names", m.Mode())
+	}
+
+	// "off", saved by a pre-release build whose page could turn HTTPS off: only ADMIN_TLS=off does that now.
+	if err := st.SetKV(kvSettings, `{"mode":"off","names":[]}`, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = New(st, ""); err != nil || m.Mode() != ModeSelfSigned {
+		t.Fatalf("stored off: mode %q, %v", m.Mode(), err)
+	}
+	if m, err = New(st, ModeOff); err != nil || m.Mode() != ModeOff || m.Enabled() {
+		t.Fatalf("ADMIN_TLS=off: mode %q, %v", m.Mode(), err)
 	}
 }
 
@@ -90,7 +101,7 @@ func TestSelfSignedRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	m, err := New(st, "", ModeSelfSigned)
+	m, err := New(st, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +114,7 @@ func TestSelfSignedRenewal(t *testing.T) {
 	}
 
 	// Stored across restarts.
-	m2, _ := New(st, "", ModeSelfSigned)
+	m2, _ := New(st, "")
 	if m2.selfSigned().Leaf.SerialNumber.Cmp(first.Leaf.SerialNumber) != 0 {
 		t.Fatal("self-signed certificate not reused after a restart")
 	}

@@ -18,7 +18,10 @@ function certDetails(c) {
 
 function render(st) {
   fillForm(form, { ...st, certPem: '', keyPem: '' });
-  $('#pinned').classList.toggle('hidden', !st.pinnedBy);
+  const off = st.mode === 'off';
+  $('#pinned').classList.toggle('hidden', !st.pinnedBy || off);
+  $('#pinned-off').classList.toggle('hidden', !off);
+  form.classList.toggle('hidden', off);
   for (const el of form.elements) el.disabled = !!st.pinnedBy;
   fill($('#current'), st.certificate ? certDetails(st.certificate) : 'None: the admin UI is served over plain HTTP.');
   fill($('#uploaded'), st.uploaded
@@ -29,9 +32,7 @@ function render(st) {
 
 function update() {
   const mode = readForm(form).mode;
-  $('#off-warn').classList.toggle('hidden', mode !== 'off');
   $('#self-hint').classList.toggle('hidden', mode !== 'self-signed');
-  $('#names-box').classList.toggle('hidden', mode === 'off');
   $('#custom-box').classList.toggle('hidden', mode !== 'custom');
   $('#names-hint').textContent = mode === 'custom'
     ? 'One per line. Used to check that your certificate covers them.'
@@ -51,14 +52,7 @@ form.addEventListener('submit', async (e) => {
       fill($('#warnings'), h('strong', {}, 'Saved, with warnings'), h('ul', { class: 'errors' }, warnings.map((w) => h('li', {}, w))));
       $('#warnings').className = 'callout warn';
     }
-    // The port now speaks the other protocol: reopen this page with it.
-    const scheme = status.mode === 'off' ? 'http:' : 'https:';
-    if (location.protocol !== scheme) {
-      toast(`Saved. Reopening over ${scheme.slice(0, -1).toUpperCase()}…`);
-      setTimeout(() => { location.href = `${scheme}//${location.host}/https`; }, warnings.length ? 4000 : 1200);
-    } else {
-      toast('HTTPS settings saved');
-    }
+    toast('HTTPS settings saved');
   } catch (err) {
     showError($('#error'), err);
   }

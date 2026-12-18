@@ -1,6 +1,7 @@
 // Package admintls serves the admin UI over HTTPS on its usual port, with a generated self-signed
-// certificate or one you upload. The mode is chosen in the UI and switches without a restart; ADMIN_TLS pins
-// it, which is also the way back in after a bad setting.
+// certificate (the default) or one you upload. The certificate is chosen in the UI and switches without a
+// restart. HTTPS is turned off only by ADMIN_TLS=off in the environment, for running behind a reverse proxy
+// that handles HTTPS; ADMIN_TLS=self-signed is the way back in after a bad uploaded certificate.
 //
 // There is no ACME (Let's Encrypt) support: Alertmux is self-hosted for internal use, where Let's Encrypt's
 // HTTP and TLS checks can't reach it. DNS-01 could, and can be added if there is demand.
@@ -21,6 +22,7 @@ import (
 )
 
 const (
+	// ModeOff (plain HTTP) is only ever set by ADMIN_TLS, never stored.
 	ModeOff        = "off"
 	ModeSelfSigned = "self-signed"
 	ModeCustom     = "custom"
@@ -94,16 +96,16 @@ type Manager struct {
 	cfg *tls.Config
 }
 
-// New loads the stored settings. A database without them gets defaultMode, which is then stored. pinned
+// New loads the stored settings. A database without them gets self-signed, which is then stored. pinned
 // (ADMIN_TLS) overrides the stored mode while it is set.
-func New(st *store.Store, pinned, defaultMode string) (*Manager, error) {
+func New(st *store.Store, pinned string) (*Manager, error) {
 	m := &Manager{st: st, pinned: pinned, now: time.Now}
 	m.cfg = &tls.Config{
 		MinVersion:     tls.VersionTLS12,
 		NextProtos:     []string{"h2", "http/1.1"},
 		GetCertificate: m.getCertificate,
 	}
-	set := Settings{Mode: defaultMode, Names: []string{}}
+	set := Settings{Mode: ModeSelfSigned, Names: []string{}}
 	if raw, ok := st.GetKV(kvSettings, false); ok {
 		_ = json.Unmarshal([]byte(raw), &set)
 	} else if err := st.SetKV(kvSettings, mustJSON(set), false); err != nil {
@@ -111,6 +113,10 @@ func New(st *store.Store, pinned, defaultMode string) (*Manager, error) {
 	}
 	if set.Names == nil {
 		set.Names = []string{}
+	}
+	if set.Mode == ModeOff {
+		// Stored by a pre-release build whose HTTPS page could turn HTTPS off. Only ADMIN_TLS does that now.
+		set.Mode = ModeSelfSigned
 	}
 	if certPEM, ok := st.GetKV(kvCustomCert, false); ok {
 		if keyPEM, ok := st.GetKV(kvCustomKey, true); ok {
@@ -142,7 +148,11 @@ func (m *Manager) activate(set Settings) {
 		m.mode = m.pinned
 	}
 	switch m.mode {
-	case ModeOff, ModeSelfSigned:
+	case ModeOff:
+		if m.pinned == "" {
+			m.mode = ModeSelfSigned
+		}
+	case ModeSelfSigned:
 	case ModeCustom:
 		if m.custom == nil {
 			m.event("error", "tls.error", "No usable uploaded certificate is stored. Serving a self-signed certificate instead.")
@@ -302,7 +312,9 @@ func (m *Manager) Apply(u Update) ([]string, error) {
 	var pair *tls.Certificate
 	var warnings []string
 	switch u.Mode {
-	case ModeOff, ModeSelfSigned:
+	case ModeOff:
+		errs = append(errs, "HTTPS can only be turned off with ADMIN_TLS=off in the container's environment, for running behind a reverse proxy that handles HTTPS")
+	case ModeSelfSigned:
 	case ModeCustom:
 		if strings.TrimSpace(u.CertPEM) != "" || strings.TrimSpace(u.KeyPEM) != "" {
 			var err error

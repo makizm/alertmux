@@ -25,8 +25,9 @@ type Config struct {
 	// (directly or via X-Forwarded-Proto), "always" or "never".
 	CookieSecure string
 	TrustProxy   bool
-	// AdminTLS ("off" or "self-signed"), when set, pins the admin UI's HTTPS mode and overrides the HTTPS
-	// page. It is also the way back in after an HTTPS setting that locks you out.
+	// AdminTLS, when set, overrides the HTTPS page: "off" serves the admin UI over plain HTTP, for running
+	// behind a reverse proxy that handles HTTPS; "self-signed" is the way back in after a bad uploaded
+	// certificate. Unset, the admin UI is served over HTTPS as set on that page.
 	AdminTLS string
 	// UIDir, when set, serves the admin UI from this directory, read on every request, instead of the copy
 	// embedded in the binary. For UI development: edits show up on a browser refresh.

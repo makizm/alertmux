@@ -180,26 +180,27 @@ func TestAdminHTTPS(t *testing.T) {
 		}
 	})
 
-	t.Run("modes other than off, self-signed and custom are refused", func(t *testing.T) {
+	t.Run("modes other than self-signed and custom are refused", func(t *testing.T) {
 		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "acme", "names": []string{"relay.example.com"}})
 		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "Unknown HTTPS mode") {
 			t.Fatalf("got %d %v", res.StatusCode, out)
 		}
 	})
 
-	t.Run("turning HTTPS off serves plain HTTP on the same port", func(t *testing.T) {
-		if res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "off"}); res.StatusCode != 200 {
-			t.Fatalf("PUT: %d %v", res.StatusCode, out)
+	t.Run("HTTPS can't be turned off from the page", func(t *testing.T) {
+		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "off"})
+		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "ADMIN_TLS=off") {
+			t.Fatalf("got %d %v", res.StatusCode, out)
 		}
-		if res, _ := e.do("http", "GET", "/api/tls", nil); res.StatusCode != 200 {
-			t.Fatalf("plain HTTP after turning HTTPS off: %d", res.StatusCode)
+		if res, _ := e.do("https", "GET", "/healthz", nil); res.StatusCode != 200 {
+			t.Fatalf("HTTPS after refused change: %d", res.StatusCode)
 		}
 	})
 	_ = a
 }
 
 func TestAdminHTTPSUpgrade(t *testing.T) {
-	// An install from before HTTPS existed: its database has events but no HTTPS setting.
+	// An install from before HTTPS existed: its database has events but no HTTPS setting. It gets HTTPS too.
 	cfg := testConfig(t, "")
 	st, err := store.Open(cfg.DataDir, secrets.NewBox(cfg.SecretKey), cfg.SMTPPort, nil)
 	if err != nil {
@@ -209,8 +210,11 @@ func TestAdminHTTPSUpgrade(t *testing.T) {
 	_ = st.Close()
 
 	_, e := newHTTPSEnv(t, cfg)
-	if res, _ := e.do("http", "GET", "/healthz", nil); res.StatusCode != 200 {
-		t.Fatalf("upgraded install should stay on plain HTTP: %d", res.StatusCode)
+	if res, _ := e.do("https", "GET", "/healthz", nil); res.StatusCode != 200 {
+		t.Fatalf("upgraded install should serve HTTPS: %d", res.StatusCode)
+	}
+	if res, _ := e.do("http", "GET", "/healthz", nil); res.StatusCode != 400 {
+		t.Fatalf("plain HTTP on an upgraded install: %d, want 400", res.StatusCode)
 	}
 }
 
@@ -218,12 +222,29 @@ func TestAdminHTTPSPinned(t *testing.T) {
 	// ADMIN_TLS pins the mode and the HTTPS page can't change it.
 	_, p := newHTTPSEnv(t, testConfig(t, "self-signed"))
 	p.login("https")
-	res, out := p.do("https", "PUT", "/api/tls", map[string]any{"mode": "off"})
+	res, out := p.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom"})
 	if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["error"]), "ADMIN_TLS") {
 		t.Fatalf("pinned mode changed: %d %v", res.StatusCode, out)
 	}
 	_, st := p.do("https", "GET", "/api/tls", nil)
 	if st["pinnedBy"] != "ADMIN_TLS" || st["mode"] != "self-signed" {
+		t.Fatalf("status %v", st)
+	}
+}
+
+func TestAdminHTTPSOffByEnv(t *testing.T) {
+	// ADMIN_TLS=off, for running behind a reverse proxy that handles HTTPS: plain HTTP only.
+	_, p := newHTTPSEnv(t, testConfig(t, "off"))
+	if res, _ := p.do("http", "GET", "/healthz", nil); res.StatusCode != 200 {
+		t.Fatalf("plain HTTP with ADMIN_TLS=off: %d", res.StatusCode)
+	}
+	if res, err := p.client.Get(fmt.Sprintf("https://127.0.0.1:%d/healthz", p.port)); err == nil {
+		res.Body.Close()
+		t.Fatal("HTTPS served with ADMIN_TLS=off")
+	}
+	p.login("http")
+	_, st := p.do("http", "GET", "/api/tls", nil)
+	if st["pinnedBy"] != "ADMIN_TLS" || st["mode"] != "off" || st["certificate"] != nil {
 		t.Fatalf("status %v", st)
 	}
 }

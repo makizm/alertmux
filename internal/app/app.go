@@ -48,13 +48,9 @@ func New(cfg config.Config, opts Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// New installs start with a self-signed certificate, so the admin password never crosses the network in
-	// clear text. Existing ones keep plain HTTP until HTTPS is turned on, so upgrades don't break bookmarks.
-	defaultTLS := admintls.ModeOff
-	if st.IsNew() {
-		defaultTLS = admintls.ModeSelfSigned
-	}
-	tm, err := admintls.New(st, cfg.AdminTLS, defaultTLS)
+	// The admin UI is served over HTTPS (self-signed unless a certificate is uploaded), so the admin password
+	// never crosses the network in clear text. ADMIN_TLS=off turns it off, for running behind a reverse proxy.
+	tm, err := admintls.New(st, cfg.AdminTLS)
 	if err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("https: %w", err)

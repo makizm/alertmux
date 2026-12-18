@@ -250,13 +250,6 @@ func (s *Store) SaveSettings(v settings.Settings) error {
 
 // ---- key/value ----
 
-// IsNew reports whether the database has never been used: no events (every start logs one) and no settings.
-func (s *Store) IsNew() bool {
-	var used bool
-	_ = s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM events) OR EXISTS(SELECT 1 FROM kv)`).Scan(&used)
-	return !used
-}
-
 // GetKV returns a stored value. With secret, the value is decrypted (see SetKV).
 func (s *Store) GetKV(key string, secret bool) (string, bool) {
 	var v string
