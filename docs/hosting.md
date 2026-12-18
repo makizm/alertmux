@@ -37,14 +37,14 @@ face the internet: there is one admin password, no multi-factor sign-in, and SMT
   restrictions, rate limiting and request filtering. Examples: Cloudflare Access, an identity-aware proxy,
   nginx or Traefik with an authentication middleware, or a cloud load balancer with a WAF. Set
   `TRUST_PROXY=true` so the relay sees the real client IP, and let only the proxy reach port 8080. If the
-  proxy handles HTTPS and talks plain HTTP to the relay, also set `ADMIN_TLS=off`. Otherwise point the proxy
+  proxy handles HTTPS and talks plain HTTP to the relay, also set `HTTPS=off`. Otherwise point the proxy
   at `https://` and leave the relay's HTTPS on.
 - Keep the SMTP allowlist (Settings) as tight as possible, plus network firewall rules or security groups.
   An empty allowlist without SMTP AUTH is an open relay.
 - Inbound SMTP is plain text for now (no STARTTLS/SMTPS). Use it on trusted networks, a VPN or private link,
   or a TLS-terminating TCP proxy until TLS support lands.
 - Keep the admin UI on HTTPS, the default, so the admin password and destination credentials don't cross
-  the network in clear text. Use `ADMIN_TLS=off` only behind a reverse proxy that handles HTTPS.
+  the network in clear text. Use `HTTPS=off` only behind a reverse proxy that handles HTTPS.
 - Set `SECRET_KEY` explicitly, from a file or secret store (`.env`, `--env-file`, a task definition
   secret) rather than generating it on the command line, and back it up together with `/data`.
   Every new container, including after an upgrade, must get the same key, or stored credentials can't be decrypted.
@@ -52,7 +52,7 @@ face the internet: there is one admin password, no multi-factor sign-in, and SMT
 ## HTTPS for the admin UI
 
 The relay always serves the admin UI over HTTPS, on its usual port (8080 inside the container), unless the
-container is started with `ADMIN_TLS=off`. That includes installs upgraded from a version without HTTPS, so
+container is started with `HTTPS=off`. That includes installs upgraded from a version without HTTPS, so
 update bookmarks and health checks to `https://`. Choose the certificate on the **HTTPS** page. A change
 applies to new connections right away, without a restart.
 
@@ -62,7 +62,8 @@ applies to new connections right away, without a restart.
 | Your own certificate | A PEM certificate chain and private key you paste in: from a public CA, your internal CA, or self-signed | A local network with an internal CA, or a certificate your organization issues |
 
 **Behind a reverse proxy.** If the proxy handles HTTPS and talks plain HTTP to the relay, start the container
-with `ADMIN_TLS=off` and `TRUST_PROXY=true`, and let only the proxy reach port 8080. HTTPS can't be turned
+with `HTTPS=off` and `TRUST_PROXY=true`, and let only the proxy reach port 8080. `HTTPS` only affects the web
+admin UI: SMTP keeps its own port and settings. HTTPS can't be turned
 off on the HTTPS page, so a click can't expose the admin password on the network.
 
 **Names.** Enter the host names and IP addresses people open the admin UI at. The self-signed certificate
@@ -90,8 +91,8 @@ X25519MLKEM768 with browsers that support it. Plain HTTP sent to the HTTPS port 
 redirected, so the UI is never offered over HTTP.
 
 **Locked out?** For example, an uploaded certificate your browser refuses to accept. Set
-`ADMIN_TLS=self-signed` in `.env` and restart. That overrides the HTTPS page until you remove it again. While
-`ADMIN_TLS` is set, the page shows the setting but can't change it.
+`HTTPS=self-signed` in `.env` and restart. That overrides the HTTPS page until you remove it again. While
+`HTTPS` is set, the page shows the setting but can't change it.
 
 ## Backups
 

@@ -209,7 +209,7 @@ func TestEndToEnd(t *testing.T) {
 	for try := 1; ; try++ {
 		smtpPort = freePort(t)
 		cfg = config.Config{DataDir: t.TempDir(), HTTPHost: "127.0.0.1", HTTPPort: 0, SMTPPort: smtpPort,
-			AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never", AdminTLS: "off"}
+			AdminPassword: "e2e-password-123", SecretKey: "e2e-secret", CookieSecure: "never", HTTPS: "off"}
 		if a, err = New(cfg, Options{}); err != nil {
 			t.Fatal(err)
 		}

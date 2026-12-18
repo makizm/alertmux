@@ -95,9 +95,9 @@ func (e *httpsEnv) served(name string) *x509.Certificate {
 	return conn.ConnectionState().PeerCertificates[0]
 }
 
-func testConfig(t *testing.T, adminTLS string) config.Config {
+func testConfig(t *testing.T, httpsEnv string) config.Config {
 	return config.Config{DataDir: t.TempDir(), HTTPHost: "127.0.0.1", HTTPPort: 0, SMTPPort: freePort(t),
-		AdminPassword: "tls-password-123", SecretKey: "tls-secret", CookieSecure: "auto", AdminTLS: adminTLS}
+		AdminPassword: "tls-password-123", SecretKey: "tls-secret", CookieSecure: "auto", HTTPS: httpsEnv}
 }
 
 func ecPair(t *testing.T, cn string, notAfter time.Time) (string, string) {
@@ -189,7 +189,7 @@ func TestAdminHTTPS(t *testing.T) {
 
 	t.Run("HTTPS can't be turned off from the page", func(t *testing.T) {
 		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "off"})
-		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "ADMIN_TLS=off") {
+		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "HTTPS=off") {
 			t.Fatalf("got %d %v", res.StatusCode, out)
 		}
 		if res, _ := e.do("https", "GET", "/healthz", nil); res.StatusCode != 200 {
@@ -219,32 +219,32 @@ func TestAdminHTTPSUpgrade(t *testing.T) {
 }
 
 func TestAdminHTTPSPinned(t *testing.T) {
-	// ADMIN_TLS pins the mode and the HTTPS page can't change it.
+	// HTTPS pins the mode and the HTTPS page can't change it.
 	_, p := newHTTPSEnv(t, testConfig(t, "self-signed"))
 	p.login("https")
 	res, out := p.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom"})
-	if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["error"]), "ADMIN_TLS") {
+	if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["error"]), "HTTPS") {
 		t.Fatalf("pinned mode changed: %d %v", res.StatusCode, out)
 	}
 	_, st := p.do("https", "GET", "/api/tls", nil)
-	if st["pinnedBy"] != "ADMIN_TLS" || st["mode"] != "self-signed" {
+	if st["pinnedBy"] != "HTTPS" || st["mode"] != "self-signed" {
 		t.Fatalf("status %v", st)
 	}
 }
 
 func TestAdminHTTPSOffByEnv(t *testing.T) {
-	// ADMIN_TLS=off, for running behind a reverse proxy that handles HTTPS: plain HTTP only.
+	// HTTPS=off, for running behind a reverse proxy that handles HTTPS: plain HTTP only.
 	_, p := newHTTPSEnv(t, testConfig(t, "off"))
 	if res, _ := p.do("http", "GET", "/healthz", nil); res.StatusCode != 200 {
-		t.Fatalf("plain HTTP with ADMIN_TLS=off: %d", res.StatusCode)
+		t.Fatalf("plain HTTP with HTTPS=off: %d", res.StatusCode)
 	}
 	if res, err := p.client.Get(fmt.Sprintf("https://127.0.0.1:%d/healthz", p.port)); err == nil {
 		res.Body.Close()
-		t.Fatal("HTTPS served with ADMIN_TLS=off")
+		t.Fatal("HTTPS served with HTTPS=off")
 	}
 	p.login("http")
 	_, st := p.do("http", "GET", "/api/tls", nil)
-	if st["pinnedBy"] != "ADMIN_TLS" || st["mode"] != "off" || st["certificate"] != nil {
+	if st["pinnedBy"] != "HTTPS" || st["mode"] != "off" || st["certificate"] != nil {
 		t.Fatalf("status %v", st)
 	}
 }

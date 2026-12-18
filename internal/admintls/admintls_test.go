@@ -82,7 +82,7 @@ func TestUnknownStoredModeFallsBack(t *testing.T) {
 		t.Fatalf("mode %q: want HTTPS with a self-signed certificate for the stored names", m.Mode())
 	}
 
-	// "off", saved by a pre-release build whose page could turn HTTPS off: only ADMIN_TLS=off does that now.
+	// "off", saved by a pre-release build whose page could turn HTTPS off: only HTTPS=off does that now.
 	if err := st.SetKV(kvSettings, `{"mode":"off","names":[]}`, false); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestUnknownStoredModeFallsBack(t *testing.T) {
 		t.Fatalf("stored off: mode %q, %v", m.Mode(), err)
 	}
 	if m, err = New(st, ModeOff); err != nil || m.Mode() != ModeOff || m.Enabled() {
-		t.Fatalf("ADMIN_TLS=off: mode %q, %v", m.Mode(), err)
+		t.Fatalf("HTTPS=off: mode %q, %v", m.Mode(), err)
 	}
 }
 

@@ -49,8 +49,8 @@ func New(cfg config.Config, opts Options) (*App, error) {
 		return nil, err
 	}
 	// The admin UI is served over HTTPS (self-signed unless a certificate is uploaded), so the admin password
-	// never crosses the network in clear text. ADMIN_TLS=off turns it off, for running behind a reverse proxy.
-	tm, err := admintls.New(st, cfg.AdminTLS)
+	// never crosses the network in clear text. HTTPS=off turns it off, for running behind a reverse proxy.
+	tm, err := admintls.New(st, cfg.HTTPS)
 	if err != nil {
 		_ = st.Close()
 		return nil, fmt.Errorf("https: %w", err)
