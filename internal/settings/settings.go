@@ -20,9 +20,11 @@ type SMTP struct {
 	Hostname string `json:"hostname"`
 	// AllowedNetworks lists client networks allowed to connect (CIDR or single IP). Empty = any address.
 	AllowedNetworks []string `json:"allowedNetworks"`
-	// RequireAuth requires SMTP AUTH (PLAIN/LOGIN) with a relay user. Without TLS, passwords cross the
-	// network in clear text.
+	// RequireAuth requires SMTP AUTH (PLAIN/LOGIN) with a relay user.
 	RequireAuth bool `json:"requireAuth"`
+	// RequireTLSForAuth offers and accepts AUTH only on a TLS connection (after STARTTLS, or on the SMTPS
+	// port), so passwords never cross the network in clear text. TLS uses the admin UI's HTTPS certificate.
+	RequireTLSForAuth bool `json:"requireTlsForAuth"`
 	// ProxyProtocol expects a PROXY protocol header (e.g. behind AWS NLB / Spectrum) to learn the real client IP.
 	ProxyProtocol bool `json:"proxyProtocol"`
 	MaxMessageMb  int  `json:"maxMessageMb"`
