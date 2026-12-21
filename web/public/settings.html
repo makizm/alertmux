@@ -13,19 +13,17 @@
     <h1>Settings</h1>
     <form id="settings">
       <fieldset>
-        <legend>SMTP listener</legend>
-        <p><label class="inline"><input type="checkbox" name="smtp.enabled"> Accept SMTP connections</label></p>
-        <label for="s-bind">Bind address</label>
-        <input type="text" id="s-bind" name="smtp.bindAddress">
+        <legend>SMTP</legend>
         <label for="s-host">Hostname</label>
         <input type="text" id="s-host" name="smtp.hostname">
         <div class="hint">Shown in the SMTP greeting and added to the Received header.</div>
         <label for="s-nets">Allowed client networks</label>
         <textarea id="s-nets" name="smtp.allowedNetworks" data-type="list" placeholder="One per line, e.g. 192.168.1.0/24"></textarea>
-        <div class="hint">CIDR ranges or single IPs, one per line. Applies on all three SMTP ports (25, 587, 465). Leave empty to accept any address, which makes port 25 an open relay.</div>
-        <div id="open-warn" class="callout err hidden">An empty network list makes port 25 an open relay: it takes no login, so anyone who can reach it can send mail as your users.</div>
-        <p><label class="inline"><input type="checkbox" name="smtp.proxyProtocol"> Expect PROXY protocol header</label></p>
-        <div class="hint">Enable only behind a load balancer that sends PROXY protocol (e.g. AWS NLB, Cloudflare Spectrum), so the real client IP is used for the allowlist.</div>
+        <div class="hint">CIDR ranges or single IPs, one per line. Applies on all three SMTP ports (25, 587, 465). An empty list refuses every connection; <code>0.0.0.0/0</code> accepts any IPv4 address and <code>::/0</code> any IPv6 address.</div>
+        <div id="empty-warn" class="callout err hidden">No networks listed: every SMTP connection is refused.</div>
+        <div id="open-warn" class="callout err hidden">This list accepts any address, which makes port 25 an open relay: it takes no login, so anyone who can reach it can send mail as your users.</div>
+        <p><label class="inline"><input type="checkbox" name="smtp.proxyProtocol"> Require PROXY protocol header</label></p>
+        <div class="hint">Enable only behind a load balancer that sends PROXY protocol (e.g. AWS NLB, Cloudflare Spectrum), so the real client IP is used for the allowlist. Connections without the header are dropped.</div>
         <label for="s-size">Max message size (MB)</label>
         <input type="number" id="s-size" name="smtp.maxMessageMb" min="1" max="150">
         <div class="hint">Microsoft Graph accepts at most ~3 MB per message and Google 25 MB. Larger messages are refused per destination.</div>

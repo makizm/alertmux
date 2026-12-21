@@ -18,7 +18,7 @@ It replaces a Postfix VM and config files with a **web admin UI**:
 
 - destinations
 - routing rules
-- SMTP listener settings
+- SMTP settings
 - relay users (logins on ports 587 and 465)
 - a live **message log** with per-attempt upstream errors and a retry button
 - a live **event log**, streamed over Server-Sent Events
@@ -182,6 +182,7 @@ Environment variables (everything else is set in the UI):
 | `SECRET_KEY` | generated into `/data/secret.key` | Encrypts stored credentials (AES-256-GCM) and signs sessions |
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
+| `SMTP_HOST` | `0.0.0.0` | Address all three SMTP ports bind (every interface, IPv4 and IPv6, by default) |
 | `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
 | `SUBMISSION_HOST_PORT` / `SMTPS_HOST_PORT` | `587` / `465` | docker-compose only: the host ports submission and SMTPS are published on. Inside the container they always listen on 587 and 465 |
 | `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the certificate chosen on the HTTPS page, the way back in after a bad uploaded certificate. Unset: HTTPS with the certificate chosen on the HTTPS page (self-signed by default) |

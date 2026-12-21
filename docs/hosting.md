@@ -15,7 +15,7 @@ listen on TCP 25 and isn't supported.
 | Platform | TCP 25 ingress | Persistent `/data` | Notes |
 |---|---|---|---|
 | Docker / VM (self-hosted) | yes | volume | `docker compose up -d` |
-| AWS ECS on Fargate | yes, via a **Network Load Balancer** TCP listener | EFS | Enable NLB *proxy protocol v2* and turn on “Expect PROXY protocol header” in Settings to see real client IPs. |
+| AWS ECS on Fargate | yes, via a **Network Load Balancer** TCP listener | EFS | Enable NLB *proxy protocol v2* and turn on “Require PROXY protocol header” in Settings to see real client IPs. |
 | Azure Container Apps | yes, **TCP ingress** (needs a VNet-integrated environment) | Azure Files | Set `exposedPort: 25`, `targetPort: 25`. Keep `minReplicas: 1`. |
 | GCP | Compute Engine VM running Docker | Persistent Disk | Cloud Run can't accept raw TCP. |
 | Cloudflare Containers | no: public inbound TCP needs Spectrum (Enterprise) | ephemeral disk | Not supported. |
@@ -41,7 +41,8 @@ optional (logins happen only over TLS, on 587 and 465; see [SMTP ports and TLS](
   proxy handles HTTPS and talks plain HTTP to the relay, also set `HTTPS=off`. Otherwise point the proxy
   at `https://` and leave the relay's HTTPS on.
 - Keep the SMTP allowlist (Settings) as tight as possible, plus network firewall rules or security groups.
-  It applies on all three SMTP ports. An empty allowlist makes port 25 an open relay, since it takes no login.
+  It applies on all three SMTP ports. An empty allowlist refuses every connection; `0.0.0.0/0` or `::/0` makes
+  port 25 an open relay, since it takes no login.
 - Relay users log in only on 587 (after STARTTLS) or 465 (SMTPS), so passwords are always encrypted. Turn on
   "Require login on 587 and 465" in **Settings → TLS / SSL** to make login mandatory there.
 - Keep the admin UI on HTTPS, the default, so the admin password and destination credentials don't cross
@@ -138,9 +139,9 @@ Ports aren't set in the UI. Inside the container the relay always listens on 25 
 - **Keep the real client IP.** Behind a load balancer every connection comes from the proxy's address, so
   the client-network allowlist would judge the proxy instead of the device, and an allowlist that covers the
   proxy's subnet turns into an open relay. Turn on PROXY protocol v2 at the load balancer for all three
-  listeners and **Expect PROXY protocol header** in Settings. Connections without the header are still
-  accepted and judged by the address that opened them, so make sure devices can only reach the relay
-  through the proxy.
+  listeners and **Require PROXY protocol header** in Settings. Connections without the header are then
+  dropped, but a client that reaches the relay directly can send a header of its own, so make sure devices
+  can only reach the relay through the proxy.
 - **Health checks.** A TCP check on 25 works. The relay answers SMTP, not HTTP, on its SMTP ports; use
   `/healthz` on the admin UI port for an HTTP check.
 

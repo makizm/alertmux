@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/smtp"
 	"strings"
@@ -126,7 +127,9 @@ func newPortsEnv(t *testing.T, httpsEnvVar string) *portsEnv {
 	if res, _ := e.do(scheme, "POST", "/api/users", map[string]any{"username": "scanner", "password": "scanner-password-123"}); res.StatusCode != 200 {
 		t.Fatalf("add user: %d", res.StatusCode)
 	}
-	return &portsEnv{t: t, a: a, e: e, scheme: scheme}
+	pe := &portsEnv{t: t, a: a, e: e, scheme: scheme}
+	pe.mustSet(map[string]any{"allowedNetworks": []string{"127.0.0.0/8"}}) // the defaults leave out loopback
+	return pe
 }
 
 var tlsCfg = &tls.Config{ServerName: "relay.lan", InsecureSkipVerify: true}
@@ -260,9 +263,47 @@ func TestSMTPPorts(t *testing.T) {
 				t.Fatalf("port %d from outside the allowlist: %q", port, g)
 			}
 		}
+		p.mustSet(map[string]any{"allowedNetworks": []string{}})
+		for _, port := range []int{p.relay(), p.submission(), p.smtps()} {
+			if g := greeting(t, port); !strings.HasPrefix(g, "554") {
+				t.Fatalf("port %d with an empty allowlist: %q", port, g)
+			}
+		}
+		p.mustSet(map[string]any{"allowedNetworks": []string{"0.0.0.0/0"}})
+		if g := greeting(t, p.relay()); !strings.HasPrefix(g, "220") {
+			t.Fatalf("port 25 with 0.0.0.0/0: %q", g)
+		}
 		p.mustSet(map[string]any{"allowedNetworks": []string{"127.0.0.0/8"}})
 		if g := greeting(t, p.relay()); !strings.HasPrefix(g, "220") {
 			t.Fatalf("port 25 from an allowed network: %q", g)
+		}
+	})
+
+	t.Run("PROXY protocol header is required when turned on", func(t *testing.T) {
+		p.t = t
+		p.mustSet(map[string]any{"proxyProtocol": true, "allowedNetworks": []string{"10.1.2.0/24"}})
+		defer p.mustSet(map[string]any{"proxyProtocol": false, "allowedNetworks": []string{"127.0.0.0/8"}})
+		first := func(port int, prefix string) string {
+			conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.WriteString(conn, prefix); err != nil {
+				t.Fatal(err)
+			}
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			return line
+		}
+		if g := first(p.relay(), "EHLO direct\r\n"); g != "" {
+			t.Fatalf("without a PROXY header: %q, want the connection dropped", g)
+		}
+		if g := first(p.relay(), "PROXY TCP4 10.1.2.3 127.0.0.1 40000 25\r\n"); !strings.HasPrefix(g, "220") {
+			t.Fatalf("PROXY header from an allowed network: %q", g)
+		}
+		if g := first(p.relay(), "PROXY TCP4 10.9.9.9 127.0.0.1 40000 25\r\n"); !strings.HasPrefix(g, "554") {
+			t.Fatalf("PROXY header from outside the allowlist: %q", g)
 		}
 	})
 
