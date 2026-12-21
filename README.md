@@ -1,6 +1,4 @@
-<img src="docs/brand/alertmux-mark.svg" alt="Alertmux logo" width="80" height="80" align="right">
-
-# Alertmux
+# <img src="docs/brand/alertmux-mark.svg" alt="" width="40" height="40" align="absmiddle"> Alertmux
 
 Alertmux is an SMTP relay for printers, scanners, NAS boxes, UPSes and legacy apps that can only speak plain SMTP.
 It accepts mail on port 25 (or any port) and delivers it upstream with **OAuth2**:
@@ -64,6 +62,10 @@ The key stays in `.env`, so every later restart and upgrade reuses it. Start the
 docker compose up -d
 ```
 
+Alertmux is meant to run on a local network. A new install serves the admin UI over HTTPS with a
+self-signed certificate, so your browser warns until you trust it. To use your own certificate
+instead, see [HTTPS for the admin UI](docs/hosting.md#https-for-the-admin-ui).
+
 **With plain Docker:** write the settings to an env file first, so the key is saved before the
 container starts and you can pass the same file again when you upgrade:
 
@@ -83,7 +85,9 @@ only inside that container, and you lose it when you remove the container to upg
 
 **First steps**
 
-1. Open http://localhost:8080 and sign in with `ADMIN_PASSWORD`.
+1. Open https://localhost:8080, accept the self-signed certificate, and sign in with `ADMIN_PASSWORD`.
+   This includes installs upgraded from a version without HTTPS: bookmarks and health checks need https://.
+   Behind a reverse proxy that handles HTTPS, start the container with `HTTPS=off` instead.
 2. Go to **Destinations & routing**, add Microsoft 365 or Google Workspace, then click **Test**.
 3. In **Settings**, set the allowed client networks, the sender policy and the hostname.
 4. Point devices at `<host>:25`, with no TLS and no auth (or a relay user if you require AUTH).
@@ -176,7 +180,8 @@ Environment variables (everything else is set in the UI):
 | `SECRET_KEY` | generated into `/data/secret.key` | Encrypts stored credentials (AES-256-GCM) and signs sessions |
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
-| `SMTP_PORT` | `25` | SMTP port inside the container; change the published port with the Docker port mapping (`SMTP_HOST_PORT`) |
+| `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
+| `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the HTTPS page's setting, the way back in after a bad uploaded certificate. Unset: HTTPS as set on the HTTPS page (self-signed by default) |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 

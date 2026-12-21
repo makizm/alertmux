@@ -257,3 +257,6 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .menu-list button { border: none; background: none; text-align: left; justify-content: flex-start; width: 100%; }
 .menu-list button:hover, .menu-list button:focus-visible { background: var(--surface-2); }
 .menu-group { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 8px 14px 2px; }
+.checks.stack { flex-direction: column; }
+textarea.tall { min-height: 160px; }
+.err-text { color: var(--err); }
