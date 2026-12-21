@@ -15,7 +15,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -42,7 +42,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -57,7 +57,7 @@ jobs:
     # Build the image (no push) on every change, so a broken Dockerfile is caught before a release.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Runs on Dependabot branches get Dependabot's secrets, not the runner's Docker Hub credentials: the
       # runner stays signed in as its Docker Hub user without the password, and every pull is refused.
       # Signing out makes those pulls anonymous.
