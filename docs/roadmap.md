@@ -2,10 +2,7 @@
 
 Planned work, roughly in priority order. Nothing here is implemented yet.
 
-## Inbound TLS
-- STARTTLS on the SMTP listener, and SMTPS (implicit TLS, usually port 465), using the certificate already
-  managed on the HTTPS page (self-signed or uploaded).
-- Several listen ports at once (for example 25 plus 587).
+## Certificates from ACME
 - On request only: certificates from Let's Encrypt or an internal ACME CA, using the DNS-01 check so hosts
   that the internet can't reach qualify. Left out for now because Alertmux is self-hosted for internal use.
 

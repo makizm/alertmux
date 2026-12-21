@@ -1,9 +1,17 @@
-// Package smtpd is the plain SMTP listener (port 25 or custom). STARTTLS/SMTPS are deliberately off for now;
-// go-smtp's TLSConfig is where that will plug in later.
+// Package smtpd runs the three SMTP listeners, each switched on in the UI:
+//
+//   - relay, SMTP_PORT (25): plain SMTP for devices, STARTTLS optional, never AUTH; the allowlist decides who
+//     may relay.
+//   - submission, 587: STARTTLS required before MAIL and AUTH.
+//   - SMTPS, 465: TLS from the first byte.
+//
+// So a login never crosses the network unencrypted. TLS uses the admin UI's certificate, also when the admin UI
+// itself runs with HTTPS=off. The allowlist applies on all three.
 package smtpd
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +21,7 @@ import (
 	"reflect"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -30,11 +39,16 @@ import (
 )
 
 type Status struct {
-	Running     bool    `json:"running"`
-	Port        *int    `json:"port"`
-	Error       *string `json:"error"`
-	Connections int64   `json:"connections"`
-	Since       *int64  `json:"since"`
+	// Running is true while at least one port is listening.
+	Running bool `json:"running"`
+	// Port is the relay port (25) while it listens, or the one that failed (with Error).
+	Port *int `json:"port"`
+	// SubmissionPort and SMTPSPort are set while those ports listen.
+	SubmissionPort *int    `json:"submissionPort"`
+	SMTPSPort      *int    `json:"smtpsPort"`
+	Error          *string `json:"error"`
+	Connections    int64   `json:"connections"`
+	Since          *int64  `json:"since"`
 }
 
 // NormalizeIP turns an IPv4-mapped IPv6 address into plain IPv4.
@@ -95,13 +109,33 @@ type lockout struct {
 	until time.Time
 }
 
+// TLSSource provides the certificate for STARTTLS and SMTPS: the admin UI's, managed by admintls.
+type TLSSource interface {
+	SMTPConfig() *tls.Config
+}
+
+// Ports are the submission and SMTPS ports inside the container: 587 and 465. The relay port is SMTP_PORT, in
+// the settings. 0 picks a free port (tests).
+type Ports struct{ Submission, SMTPS int }
+
+// kind is what a port is for.
+type kind int
+
+const (
+	kindRelay kind = iota
+	kindSubmission
+	kindSMTPS
+)
+
 type Listener struct {
 	store *store.Store
 	relay *relay.Relay
 	bus   *bus.Bus
+	tls   TLSSource
+	ports Ports
 
 	mu      sync.Mutex
-	server  *smtp.Server
+	servers []*smtp.Server
 	current *settings.SMTP
 	status  Status
 	conns   atomic.Int64
@@ -110,8 +144,9 @@ type Listener struct {
 	authFailures map[string]lockout
 }
 
-func New(s *store.Store, r *relay.Relay, b *bus.Bus) *Listener {
-	return &Listener{store: s, relay: r, bus: b, authFailures: map[string]lockout{}}
+// New creates the listener. tlsSrc may be nil: then only the relay port runs, without STARTTLS.
+func New(s *store.Store, r *relay.Relay, b *bus.Bus, tlsSrc TLSSource, ports Ports) *Listener {
+	return &Listener{store: s, relay: r, bus: b, tls: tlsSrc, ports: ports, authFailures: map[string]lockout{}}
 }
 
 func (l *Listener) Status() Status {
@@ -135,14 +170,18 @@ func (l *Listener) statusLocked() Status {
 	return st
 }
 
-// Apply starts the listener, or restarts it if the SMTP settings changed since the last start.
+// Apply starts the listener, or restarts it if the SMTP settings changed since the last start. A new
+// certificate applies to new connections without a restart.
 func (l *Listener) Apply(s settings.SMTP) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.current != nil && reflect.DeepEqual(*l.current, s) && (l.server != nil || !s.Enabled) {
+	if l.current != nil && reflect.DeepEqual(*l.current, s) && (l.servers != nil || !s.Enabled) {
 		return
 	}
-	wasRunning := l.server != nil
+	wasRunning := l.servers != nil
+	if l.current != nil {
+		l.logModes(*l.current, s)
+	}
 	l.stopLocked()
 	c := s
 	c.AllowedNetworks = append([]string{}, s.AllowedNetworks...)
@@ -154,59 +193,135 @@ func (l *Listener) Apply(s settings.SMTP) {
 	l.startLocked(c, wasRunning)
 }
 
-func (l *Listener) startLocked(s settings.SMTP, restart bool) {
-	addr := net.JoinHostPort(s.BindAddress, strconv.Itoa(s.Port))
-	ln, err := net.Listen("tcp", addr)
+// logModes adds an event for each port switched on or off, and for the login requirement.
+func (l *Listener) logModes(old, cur settings.SMTP) {
+	for _, m := range []struct {
+		name     string
+		was, now bool
+	}{
+		{"Relay port (25)", old.RelayEnabled, cur.RelayEnabled},
+		{"Submission port (587)", old.SubmissionEnabled, cur.SubmissionEnabled},
+		{"SMTPS port (465)", old.SMTPSEnabled, cur.SMTPSEnabled},
+		{"Require login on 587 and 465", old.RequireLogin, cur.RequireLogin},
+	} {
+		if m.was != m.now {
+			state := "off"
+			if m.now {
+				state = "on"
+			}
+			l.store.AddEvent("info", "smtp.mode_changed", m.name+" turned "+state, nil)
+		}
+	}
+}
+
+// listen binds port with the PROXY protocol and allowlist filter from s. The error is a message for the UI.
+func (l *Listener) listen(s settings.SMTP, port int) (net.Listener, string) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(s.BindAddress, strconv.Itoa(port)))
 	if err != nil {
 		msg := err.Error()
 		switch {
 		case errors.Is(err, syscall.EACCES):
-			msg = fmt.Sprintf("Permission denied binding port %d (ports below 1024 need root or CAP_NET_BIND_SERVICE)", s.Port)
+			msg = fmt.Sprintf("Permission denied binding port %d (ports below 1024 need root or CAP_NET_BIND_SERVICE)", port)
 		case errors.Is(err, syscall.EADDRINUSE):
-			msg = fmt.Sprintf("Port %d is already in use", s.Port)
+			msg = fmt.Sprintf("Port %d is already in use", port)
 		}
-		port := s.Port
-		l.setStatus(Status{Port: &port, Error: &msg})
-		l.store.AddEvent("error", "smtp.start_failed", "SMTP listener could not start: "+msg, nil)
-		return
+		return nil, msg
 	}
 	inner := net.Listener(ln)
 	if s.ProxyProtocol {
 		inner = &proxyproto.Listener{Listener: ln, ReadHeaderTimeout: 10 * time.Second}
 	}
-	filtered := newFilterListener(inner, BuildAllowList(s.AllowedNetworks), func(ip string) {
+	return newFilterListener(inner, BuildAllowList(s.AllowedNetworks), func(ip string) {
 		l.store.AddEvent("warn", "smtp.denied", fmt.Sprintf("Connection from %s refused: not in allowed networks", ip), map[string]string{"ip": ip})
-	}, func() { l.conns.Add(1) })
+	}, func() { l.conns.Add(1) }), ""
+}
 
-	server := smtp.NewServer(&backend{l: l, s: s})
+func (l *Listener) serve(server *smtp.Server, ln net.Listener) {
+	if err := server.Serve(ln); err != nil && !errors.Is(err, smtp.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+		l.store.AddEvent("error", "smtp.error", "SMTP server error: "+err.Error(), nil)
+	}
+}
+
+func (l *Listener) newServer(s settings.SMTP, k kind) *smtp.Server {
+	server := smtp.NewServer(&backend{l: l, s: s, kind: k})
 	server.Domain = s.Hostname
-	server.AllowInsecureAuth = true // no TLS yet: AUTH must work over the plain connection; the Settings page warns
+	// The session decides where AUTH is offered (never on the relay port, on submission only after STARTTLS),
+	// and answers AUTH elsewhere with a reply that says where to log in.
+	server.AllowInsecureAuth = true
 	server.MaxMessageBytes = int64(s.MaxMessageMb) * 1024 * 1024
 	server.MaxRecipients = s.MaxRecipients
 	server.ReadTimeout = 120 * time.Second
 	server.WriteTimeout = 120 * time.Second
 	server.ErrorLog = log.New(io.Discard, "", 0)
-	go func() {
-		if err := server.Serve(filtered); err != nil && !errors.Is(err, smtp.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			l.store.AddEvent("error", "smtp.error", "SMTP server error: "+err.Error(), nil)
+	return server
+}
+
+func (l *Listener) startLocked(s settings.SMTP, restart bool) {
+	hasTLS := l.tls != nil
+	var st Status
+	var parts, failed []string
+	for _, p := range []struct {
+		k    kind
+		on   bool
+		port int
+		tags string // as labelled in Settings
+		dst  **int
+	}{
+		{kindRelay, s.RelayEnabled, s.Port, "Plain, STARTTLS", &st.Port},
+		{kindSubmission, s.SubmissionEnabled && hasTLS, l.ports.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
+		{kindSMTPS, s.SMTPSEnabled && hasTLS, l.ports.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
+	} {
+		if !p.on {
+			continue
 		}
-	}()
-	l.server = server
+		ln, msg := l.listen(s, p.port)
+		if ln == nil {
+			port := p.port
+			*p.dst = &port
+			if st.Error == nil {
+				st.Error = &msg
+			}
+			failed = append(failed, fmt.Sprintf("port %d (%s): %s", p.port, p.tags, msg))
+			continue
+		}
+		server := l.newServer(s, p.k)
+		switch {
+		case p.k == kindSMTPS:
+			ln = tls.NewListener(ln, l.tls.SMTPConfig()) // go-smtp treats these connections as TLS from the start
+		case hasTLS:
+			server.TLSConfig = l.tls.SMTPConfig() // offers STARTTLS
+		}
+		go l.serve(server, ln)
+		l.servers = append(l.servers, server)
+		port := ln.Addr().(*net.TCPAddr).Port
+		*p.dst = &port
+		parts = append(parts, fmt.Sprintf("%s (%s)", net.JoinHostPort(s.BindAddress, strconv.Itoa(port)), p.tags))
+	}
+
 	l.conns.Store(0)
-	port, since := s.Port, time.Now().UnixMilli()
-	l.setStatus(Status{Running: true, Port: &port, Since: &since})
+	if len(l.servers) > 0 {
+		since := time.Now().UnixMilli()
+		st.Running, st.Since = true, &since
+	}
+	l.setStatus(st)
+	for _, f := range failed {
+		l.store.AddEvent("error", "smtp.start_failed", "SMTP listener could not start: "+f, nil)
+	}
+	if len(parts) == 0 {
+		return
+	}
 	typ := "smtp.started"
 	if restart {
 		typ = "smtp.restarted"
 	}
 	extra := ""
-	if s.RequireAuth {
-		extra += " (AUTH required)"
+	if s.RequireLogin {
+		extra += " (login required on 587 and 465)"
 	}
 	if s.ProxyProtocol {
 		extra += " (PROXY protocol)"
 	}
-	l.store.AddEvent("info", typ, fmt.Sprintf("SMTP listener on %s%s", addr, extra), nil)
+	l.store.AddEvent("info", typ, "SMTP listening on "+strings.Join(parts, ", ")+extra, nil)
 }
 
 // Stop closes the listener and every open SMTP connection.
@@ -217,13 +332,15 @@ func (l *Listener) Stop() {
 }
 
 func (l *Listener) stopLocked() {
-	if l.server == nil {
+	if l.servers == nil {
 		return
 	}
-	_ = l.server.Close()
-	l.server = nil
+	for _, server := range l.servers {
+		_ = server.Close()
+	}
+	l.servers = nil
 	st := l.status
-	st.Running, st.Since = false, nil
+	st.Running, st.Since, st.SubmissionPort, st.SMTPSPort = false, nil, nil, nil
 	l.setStatus(st)
 }
 
@@ -304,8 +421,9 @@ func (f *filterListener) Close() error {
 // ---- SMTP session ----
 
 type backend struct {
-	l *Listener
-	s settings.SMTP
+	l    *Listener
+	s    settings.SMTP
+	kind kind
 }
 
 func (b *backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
@@ -323,9 +441,34 @@ type session struct {
 	rcptTo   []string
 }
 
-func (s *session) AuthMechanisms() []string { return []string{sasl.Plain, sasl.Login} }
+func (s *session) isTLS() bool {
+	_, ok := s.conn.TLSConnectionState()
+	return ok
+}
+
+// needsStartTLS is true on the submission port before STARTTLS.
+func (s *session) needsStartTLS() bool { return s.b.kind == kindSubmission && !s.isTLS() }
+
+var (
+	errStartTLSFirst = smtpErr(530, smtp.EnhancedCode{5, 7, 0}, "Must issue a STARTTLS command first")
+	errNoAuthOnRelay = smtpErr(503, smtp.EnhancedCode{5, 5, 1}, "AUTH is not available on this port. Log in on port 587 (STARTTLS) or 465 (SMTPS)")
+)
+
+// AuthMechanisms is empty, so EHLO doesn't offer AUTH, on the relay port and on submission before STARTTLS.
+func (s *session) AuthMechanisms() []string {
+	if s.b.kind == kindRelay || s.needsStartTLS() {
+		return nil
+	}
+	return []string{sasl.Plain, sasl.Login}
+}
 
 func (s *session) Auth(mech string) (sasl.Server, error) {
+	if s.b.kind == kindRelay {
+		return nil, errNoAuthOnRelay
+	}
+	if s.needsStartTLS() {
+		return nil, errStartTLSFirst
+	}
 	check := func(username, password string) error { return s.authenticate(username, password) }
 	switch mech {
 	case sasl.Plain:
@@ -372,7 +515,10 @@ func (s *session) authenticate(username, password string) error {
 }
 
 func (s *session) Mail(from string, _ *smtp.MailOptions) error {
-	if s.b.s.RequireAuth && s.user == nil {
+	if s.needsStartTLS() {
+		return errStartTLSFirst
+	}
+	if s.b.kind != kindRelay && s.b.s.RequireLogin && s.user == nil {
 		return smtpErr(530, smtp.EnhancedCode{5, 7, 0}, "Authentication required")
 	}
 	s.mailFrom = from

@@ -14,7 +14,8 @@
     <p class="muted">The certificate this admin UI is served with over HTTPS, on its usual port. Changes apply to new connections right away, without a restart.
       Alertmux is meant for a local network. For access from elsewhere, put it behind a reverse proxy or WAF; to let the proxy handle HTTPS, start the container with <code>HTTPS=off</code>.</p>
     <div id="pinned" class="callout warn hidden">The container was started with <code>HTTPS=self-signed</code>, which overrides this page. Remove that variable and restart to choose the certificate here.</div>
-    <div id="pinned-off" class="callout hidden">HTTPS is off because the container was started with <code>HTTPS=off</code>, for running behind a reverse proxy that handles HTTPS. Without one, the admin password and destination credentials cross the network in clear text. Remove the <code>HTTPS</code> variable and restart to serve HTTPS here again.</div>
+    <div id="pinned-off" class="callout hidden">HTTPS is off because the container was started with <code>HTTPS=off</code>, for running behind a reverse proxy that handles HTTPS. Without one, the admin password and destination credentials cross the network in clear text. Remove the <code>HTTPS</code> variable and restart to serve HTTPS here again. The certificate can still be chosen below, for SMTP.</div>
+    <p class="muted">The same certificate is used by STARTTLS on ports 25 and 587 and by SMTPS on 465, also when the container runs with <code>HTTPS=off</code>.</p>
 
     <section class="card">
       <h2>Current certificate</h2>
@@ -33,7 +34,7 @@
 
       <fieldset id="names-box">
         <legend>Names</legend>
-        <label for="t-names">Host names and IP addresses this page is opened at</label>
+        <label for="t-names">Host names and IP addresses the admin UI and SMTP are reached at</label>
         <textarea id="t-names" name="names" data-type="list" placeholder="alertmux.example.com&#10;10.0.0.5"></textarea>
         <div class="hint" id="names-hint">One per line. The self-signed certificate covers them; with none, it covers only localhost.</div>
       </fieldset>

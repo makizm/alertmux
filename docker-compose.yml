@@ -8,10 +8,15 @@ services:
     restart: unless-stopped
     env_file: .env
     ports:
-      # SMTP (plain), on the same port inside and outside the container. Restrict who can reach it with a
-      # firewall and the allowlist in Settings. SMTP_HOST_PORT is the old name and still wins when set.
+      # Relay (plain SMTP for devices, STARTTLS optional, no login), on the same port inside and outside the
+      # container. Restrict who can reach it with a firewall and the allowlist in Settings, which applies on
+      # all three SMTP ports. SMTP_HOST_PORT is the old name and still wins when set.
       - "${SMTP_HOST_PORT:-${SMTP_PORT:-25}}:${SMTP_PORT:-25}"
-      # Admin UI, HTTPS or HTTP as set on its HTTPS page. Keep it on the local network, or put it behind a
+      # Submission (STARTTLS required, login available), 587 inside the container.
+      - "${SUBMISSION_HOST_PORT:-587}:587"
+      # SMTPS (TLS from the first byte, login available), 465 inside the container.
+      - "${SMTPS_HOST_PORT:-465}:465"
+      # Admin UI over HTTPS (plain HTTP with HTTPS=off). Keep it on the local network, or put it behind a
       # reverse proxy or WAF for access from elsewhere.
       - "${HTTP_HOST_PORT:-8080}:8080"
     volumes:

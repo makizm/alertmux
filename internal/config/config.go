@@ -18,9 +18,15 @@ type Config struct {
 	HTTPHost string
 	HTTPPort int
 	// SMTPPort is the port the SMTP listener binds inside the container (not editable in the admin UI).
-	SMTPPort      int
-	AdminPassword string
-	SecretKey     string
+	SMTPPort int
+	// SubmissionPort and SMTPSPort are fixed inside the container: 587 (STARTTLS required) and 465 (TLS from
+	// the first byte); the Docker port mapping publishes them. DEV_SUBMISSION_PORT and DEV_SMTPS_PORT move them,
+	// for development and tests only (ports below 1024 may need privileges outside a container). 0, for tests
+	// that build a Config directly, picks a free port.
+	SubmissionPort int
+	SMTPSPort      int
+	AdminPassword  string
+	SecretKey      string
 	// CookieSecure: "auto" sets the Secure cookie flag when the request arrived over HTTPS
 	// (directly or via X-Forwarded-Proto), "always" or "never".
 	CookieSecure string
@@ -102,6 +108,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	submissionPort, err := portEnv("DEV_SUBMISSION_PORT", 587)
+	if err != nil {
+		return Config{}, err
+	}
+	smtpsPort, err := portEnv("DEV_SMTPS_PORT", 465)
+	if err != nil {
+		return Config{}, err
+	}
 	httpsEnv := os.Getenv("HTTPS")
 	if httpsEnv != "" && httpsEnv != "off" && httpsEnv != "self-signed" {
 		return Config{}, errors.New("HTTPS (admin UI) must be off or self-signed, or unset to serve HTTPS as set on the HTTPS page")
@@ -115,15 +129,17 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("secret key: %w", err)
 	}
 	return Config{
-		DataDir:       dataDir,
-		HTTPHost:      httpHost,
-		HTTPPort:      httpPort,
-		SMTPPort:      smtpPort,
-		AdminPassword: adminPassword,
-		SecretKey:     secretKey,
-		CookieSecure:  cookieSecure,
-		TrustProxy:    os.Getenv("TRUST_PROXY") == "true",
-		HTTPS:         httpsEnv,
-		UIDir:         os.Getenv("UI_DIR"),
+		DataDir:        dataDir,
+		HTTPHost:       httpHost,
+		HTTPPort:       httpPort,
+		SMTPPort:       smtpPort,
+		SubmissionPort: submissionPort,
+		SMTPSPort:      smtpsPort,
+		AdminPassword:  adminPassword,
+		SecretKey:      secretKey,
+		CookieSecure:   cookieSecure,
+		TrustProxy:     os.Getenv("TRUST_PROXY") == "true",
+		HTTPS:          httpsEnv,
+		UIDir:          os.Getenv("UI_DIR"),
 	}, nil
 }

@@ -22,10 +22,8 @@
         <div class="hint">Shown in the SMTP greeting and added to the Received header.</div>
         <label for="s-nets">Allowed client networks</label>
         <textarea id="s-nets" name="smtp.allowedNetworks" data-type="list" placeholder="One per line, e.g. 192.168.1.0/24"></textarea>
-        <div class="hint">CIDR ranges or single IPs, one per line. Leave empty to accept any address. Only do that together with “Require SMTP AUTH”.</div>
-        <p><label class="inline"><input type="checkbox" name="smtp.requireAuth" id="s-auth"> Require SMTP AUTH (relay users)</label></p>
-        <div id="auth-warn" class="callout warn hidden">TLS is not enabled yet, so SMTP AUTH passwords are sent in clear text. Use it only on trusted networks or a private link.</div>
-        <div id="open-warn" class="callout err hidden">Empty network list without SMTP AUTH makes this an open relay. Anyone who can reach the port can send mail as your users.</div>
+        <div class="hint">CIDR ranges or single IPs, one per line. Applies on all three SMTP ports (25, 587, 465). Leave empty to accept any address, which makes port 25 an open relay.</div>
+        <div id="open-warn" class="callout err hidden">An empty network list makes port 25 an open relay: it takes no login, so anyone who can reach it can send mail as your users.</div>
         <p><label class="inline"><input type="checkbox" name="smtp.proxyProtocol"> Expect PROXY protocol header</label></p>
         <div class="hint">Enable only behind a load balancer that sends PROXY protocol (e.g. AWS NLB, Cloudflare Spectrum), so the real client IP is used for the allowlist.</div>
         <label for="s-size">Max message size (MB)</label>
@@ -33,6 +31,21 @@
         <div class="hint">Microsoft Graph accepts at most ~3 MB per message and Google 25 MB. Larger messages are refused per destination.</div>
         <label for="s-rcpt">Max recipients per message</label>
         <input type="number" id="s-rcpt" name="smtp.maxRecipients" min="1" max="1000">
+      </fieldset>
+
+      <fieldset>
+        <legend>TLS / SSL</legend>
+        <label>Ports</label>
+        <p><label class="inline"><input type="checkbox" name="smtp.relayEnabled"> <strong>25</strong> <span class="badge">Plain</span> <span class="badge">STARTTLS</span></label></p>
+        <div class="hint">Plain SMTP for devices, with optional STARTTLS when the device asks for it. Login not supported.</div>
+        <p><label class="inline"><input type="checkbox" name="smtp.submissionEnabled"> <strong>587</strong> <span class="badge">STARTTLS</span> <span class="badge">User Auth</span></label></p>
+        <div class="hint">STARTTLS required before sending or logging in (<code>530 Must issue a STARTTLS command first</code> until then). Relay users log in here.</div>
+        <p><label class="inline"><input type="checkbox" name="smtp.smtpsEnabled"> <strong>465</strong> <span class="badge">SMTPS</span> <span class="badge">User Auth</span></label></p>
+        <div class="hint">TLS from the first byte, for devices that call it “SSL”. Relay users log in here.</div>
+        <div id="smtp-none" class="callout err hidden">Turn on at least one port.</div>
+        <p><label class="inline"><input type="checkbox" name="smtp.requireLogin"> Require login on 587 and 465</label></p>
+        <div class="hint">Mail without a successful login gets <code>530</code> on those two ports. Port 25 never takes logins, so passwords never cross the network in clear text.</div>
+        <div class="hint">STARTTLS and SMTPS use the certificate set on the <a href="/https">HTTPS</a> page.</div>
       </fieldset>
 
       <fieldset>

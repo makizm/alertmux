@@ -17,13 +17,16 @@ function certDetails(c) {
 }
 
 function render(st) {
-  fillForm(form, { ...st, certPem: '', keyPem: '' });
+  // mode is the admin UI's effective mode; certMode is the certificate chosen here, which SMTP uses also while
+  // HTTPS=off.
+  fillForm(form, { mode: st.certMode, names: st.names, certPem: '', keyPem: '' });
   const off = st.mode === 'off';
-  $('#pinned').classList.toggle('hidden', !st.pinnedBy || off);
+  const pinnedSelf = st.pinnedBy && !off;
+  $('#pinned').classList.toggle('hidden', !pinnedSelf);
   $('#pinned-off').classList.toggle('hidden', !off);
-  form.classList.toggle('hidden', off);
-  for (const el of form.elements) el.disabled = !!st.pinnedBy;
-  fill($('#current'), st.certificate ? certDetails(st.certificate) : 'None: the admin UI is served over plain HTTP.');
+  for (const el of form.elements) el.disabled = !!pinnedSelf;
+  const cert = st.certificate || st.smtpCertificate;
+  fill($('#current'), cert ? certDetails(cert) : 'None yet.');
   fill($('#uploaded'), st.uploaded
     ? `Stored: ${st.uploaded.names.join(', ') || st.uploaded.subject}, valid until ${fmtDate(st.uploaded.notAfter)}.`
     : 'No certificate stored yet.');
@@ -44,15 +47,14 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault();
   $('#error').className = 'hidden';
   $('#warnings').className = 'callout warn hidden';
-  const body = readForm(form);
   try {
-    const { status, warnings } = await api('PUT', '/api/tls', body);
+    const { status, warnings } = await api('PUT', '/api/tls', readForm(form));
     render(status);
     if (warnings.length) {
       fill($('#warnings'), h('strong', {}, 'Saved, with warnings'), h('ul', { class: 'errors' }, warnings.map((w) => h('li', {}, w))));
       $('#warnings').className = 'callout warn';
     }
-    toast('HTTPS settings saved');
+    toast('Certificate saved');
   } catch (err) {
     showError($('#error'), err);
   }

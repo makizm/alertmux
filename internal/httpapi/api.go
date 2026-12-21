@@ -294,7 +294,7 @@ func apiRoutes(rt *Router, d Deps) {
 			return nil, err
 		}
 		st := d.TLS.Status()
-		s.AddEvent("info", "tls.changed", "HTTPS for the admin UI set to "+st.Mode, map[string]string{"ip": c.IP})
+		s.AddEvent("info", "tls.changed", "Certificate set to "+st.CertMode+" (admin UI, STARTTLS and SMTPS)", map[string]string{"ip": c.IP})
 		return map[string]any{"status": st, "warnings": append([]string{}, warnings...)}, nil
 	})
 

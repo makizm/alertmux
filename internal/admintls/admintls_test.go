@@ -3,6 +3,7 @@ package admintls
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -123,5 +124,51 @@ func TestSelfSignedRenewal(t *testing.T) {
 	m2.now = func() time.Time { return first.Leaf.NotAfter.Add(-renewBefore + time.Hour) }
 	if m2.selfSigned().Leaf.SerialNumber.Cmp(first.Leaf.SerialNumber) == 0 {
 		t.Fatal("expiring self-signed certificate not replaced")
+	}
+}
+
+func TestSMTPCertificate(t *testing.T) {
+	st, err := store.Open(t.TempDir(), secrets.NewBox("k"), 25, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, err := New(st, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := m.SMTPConfig()
+	if len(cfg.NextProtos) != 0 {
+		t.Fatalf("SMTP config offers ALPN protocols %v", cfg.NextProtos)
+	}
+	// No SNI, as many SMTP clients send: the admin UI's certificate.
+	c, err := cfg.GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil || c != m.selfSigned() {
+		t.Fatalf("self-signed: got %v, %v", c, err)
+	}
+
+	// HTTPS=off is about the admin UI only: SMTP keeps the self-signed certificate...
+	off, err := New(st, ModeOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := off.SMTPConfig().GetCertificate(&tls.ClientHelloInfo{}); err != nil || c == nil || c != off.selfSigned() {
+		t.Fatalf("HTTPS=off, self-signed: got %v, %v", c, err)
+	}
+	// ...or the uploaded one, when the HTTPS page is set to it.
+	certPEM, keyPEM, err := generateSelfSigned([]string{"relay.example.com"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Apply(Update{Settings: Settings{Mode: ModeCustom, Names: []string{"relay.example.com"}}, CertPEM: certPEM, KeyPEM: keyPEM}); err != nil {
+		t.Fatal(err)
+	}
+	off, err = New(st, ModeOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = off.SMTPConfig().GetCertificate(&tls.ClientHelloInfo{})
+	if err != nil || c == nil || c.Leaf.VerifyHostname("relay.example.com") != nil || c == off.selfSigned() {
+		t.Fatalf("HTTPS=off, uploaded: got %v, %v", c, err)
 	}
 }

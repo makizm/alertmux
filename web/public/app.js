@@ -194,12 +194,20 @@ const NAV = [
   ['/test', 'Test send'],
 ];
 
+function listening(s) {
+  const out = [];
+  if (s.port && !s.error) out.push(`:${s.port}`);
+  if (s.submissionPort) out.push(`:${s.submissionPort}`);
+  if (s.smtpsPort) out.push(`:${s.smtpsPort}`);
+  return out.join(', ');
+}
+
 function renderListener(s) {
   const el = $('#listener-status');
   if (!el) return;
   fill(el,
     h('span', { class: `dot ${s.running ? 'ok' : 'err'}` }),
-    s.running ? `SMTP listening on :${s.port}` : `SMTP stopped${s.error ? ': ' + s.error : ''}`,
+    s.running ? `SMTP listening on ${listening(s)}` : `SMTP stopped${s.error ? ': ' + s.error : ''}`,
   );
 }
 
