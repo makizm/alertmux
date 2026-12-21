@@ -11,14 +11,14 @@ import (
 )
 
 type SMTP struct {
-	Enabled bool `json:"enabled"`
 	// Port comes from SMTP_PORT and is not editable in the UI: in Docker the published host port is set by
-	// the port mapping, so changing the in-container port would only break that mapping.
-	Port        int    `json:"-"`
-	BindAddress string `json:"bindAddress"`
+	// the port mapping, so changing the in-container port would only break that mapping. The bind address
+	// (SMTP_HOST) is likewise set in the environment only.
+	Port int `json:"-"`
 	// Hostname is used in the SMTP banner and EHLO response.
 	Hostname string `json:"hostname"`
-	// AllowedNetworks lists client networks allowed to connect (CIDR or single IP). Empty = any address.
+	// AllowedNetworks lists client networks allowed to connect (CIDR or single IP). Empty refuses every
+	// connection; 0.0.0.0/0 and ::/0 accept any address.
 	AllowedNetworks []string `json:"allowedNetworks"`
 	// The three listeners, each switched on its own. The ports inside the container are fixed; the published
 	// ports come from the Docker port mapping. At least one must be on.
@@ -33,7 +33,7 @@ type SMTP struct {
 	// RequireLogin refuses MAIL without a successful AUTH on 587 and 465. Port 25 never takes logins, so
 	// passwords never cross the network in clear text.
 	RequireLogin bool `json:"requireLogin"`
-	// ProxyProtocol expects a PROXY protocol header (e.g. behind AWS NLB / Spectrum) to learn the real client IP.
+	// ProxyProtocol requires a PROXY protocol header (e.g. behind AWS NLB / Spectrum) to learn the real client IP.
 	ProxyProtocol bool `json:"proxyProtocol"`
 	MaxMessageMb  int  `json:"maxMessageMb"`
 	MaxRecipients int  `json:"maxRecipients"`
@@ -83,8 +83,8 @@ type Settings struct {
 func Default(smtpPort int) Settings {
 	return Settings{
 		SMTP: SMTP{
-			Enabled: true, Port: smtpPort, BindAddress: "0.0.0.0", Hostname: "alertmux.local",
-			AllowedNetworks: []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
+			Port: smtpPort, Hostname: "alertmux.local",
+			AllowedNetworks: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
 			MaxMessageMb:    25, MaxRecipients: 100,
 			RelayEnabled: true, SubmissionEnabled: true, SMTPSEnabled: true,
 		},

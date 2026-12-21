@@ -7,7 +7,10 @@ const form = $('#settings');
 function updateHints() {
   const v = readForm(form);
   $('#fixed-box').classList.toggle('hidden', v.sender.mode !== 'fixed');
-  $('#open-warn').classList.toggle('hidden', v.smtp.allowedNetworks.length > 0);
+  const nets = v.smtp.allowedNetworks.map((n) => n.trim());
+  $('#empty-warn').classList.toggle('hidden', nets.length > 0);
+  // A /0 prefix (0.0.0.0/0, ::/0 or any address written with /0) matches everyone.
+  $('#open-warn').classList.toggle('hidden', !nets.some((n) => /\/0+$/.test(n)));
   $('#smtp-none').classList.toggle('hidden', v.smtp.relayEnabled || v.smtp.submissionEnabled || v.smtp.smtpsEnabled);
 }
 

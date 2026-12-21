@@ -54,13 +54,11 @@ type Status struct {
 // NormalizeIP turns an IPv4-mapped IPv6 address into plain IPv4.
 func NormalizeIP(a netip.Addr) netip.Addr { return a.Unmap() }
 
-// AllowList is nil when every address is allowed.
+// AllowList holds the client networks allowed to connect. An empty list allows no one; 0.0.0.0/0 and ::/0
+// allow everyone.
 type AllowList []netip.Prefix
 
 func BuildAllowList(networks []string) AllowList {
-	if len(networks) == 0 {
-		return nil
-	}
 	list := AllowList{}
 	for _, n := range networks {
 		if p, ok := settings.ParseCIDR(n); ok {
@@ -71,9 +69,6 @@ func BuildAllowList(networks []string) AllowList {
 }
 
 func (l AllowList) Allowed(ip string) bool {
-	if l == nil {
-		return true
-	}
 	a, err := netip.ParseAddr(ip)
 	if err != nil {
 		return false
@@ -114,9 +109,13 @@ type TLSSource interface {
 	SMTPConfig() *tls.Config
 }
 
-// Ports are the submission and SMTPS ports inside the container: 587 and 465. The relay port is SMTP_PORT, in
-// the settings. 0 picks a free port (tests).
-type Ports struct{ Submission, SMTPS int }
+// Bind is where the listeners bind: Host is SMTP_HOST, for all three ports; Submission and SMTPS are the ports
+// inside the container, 587 and 465. The relay port is SMTP_PORT, in the settings. Port 0 picks a free port
+// (tests).
+type Bind struct {
+	Host              string
+	Submission, SMTPS int
+}
 
 // kind is what a port is for.
 type kind int
@@ -132,7 +131,7 @@ type Listener struct {
 	relay *relay.Relay
 	bus   *bus.Bus
 	tls   TLSSource
-	ports Ports
+	bind  Bind
 
 	mu      sync.Mutex
 	servers []*smtp.Server
@@ -145,8 +144,8 @@ type Listener struct {
 }
 
 // New creates the listener. tlsSrc may be nil: then only the relay port runs, without STARTTLS.
-func New(s *store.Store, r *relay.Relay, b *bus.Bus, tlsSrc TLSSource, ports Ports) *Listener {
-	return &Listener{store: s, relay: r, bus: b, tls: tlsSrc, ports: ports, authFailures: map[string]lockout{}}
+func New(s *store.Store, r *relay.Relay, b *bus.Bus, tlsSrc TLSSource, bind Bind) *Listener {
+	return &Listener{store: s, relay: r, bus: b, tls: tlsSrc, bind: bind, authFailures: map[string]lockout{}}
 }
 
 func (l *Listener) Status() Status {
@@ -175,7 +174,7 @@ func (l *Listener) statusLocked() Status {
 func (l *Listener) Apply(s settings.SMTP) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.current != nil && reflect.DeepEqual(*l.current, s) && (l.servers != nil || !s.Enabled) {
+	if l.current != nil && reflect.DeepEqual(*l.current, s) && l.servers != nil {
 		return
 	}
 	wasRunning := l.servers != nil
@@ -186,10 +185,6 @@ func (l *Listener) Apply(s settings.SMTP) {
 	c := s
 	c.AllowedNetworks = append([]string{}, s.AllowedNetworks...)
 	l.current = &c
-	if !s.Enabled {
-		l.store.AddEvent("info", "smtp.stopped", "SMTP listener disabled in settings", nil)
-		return
-	}
 	l.startLocked(c, wasRunning)
 }
 
@@ -216,7 +211,7 @@ func (l *Listener) logModes(old, cur settings.SMTP) {
 
 // listen binds port with the PROXY protocol and allowlist filter from s. The error is a message for the UI.
 func (l *Listener) listen(s settings.SMTP, port int) (net.Listener, string) {
-	ln, err := net.Listen("tcp", net.JoinHostPort(s.BindAddress, strconv.Itoa(port)))
+	ln, err := net.Listen("tcp", net.JoinHostPort(l.bind.Host, strconv.Itoa(port)))
 	if err != nil {
 		msg := err.Error()
 		switch {
@@ -229,11 +224,17 @@ func (l *Listener) listen(s settings.SMTP, port int) (net.Listener, string) {
 	}
 	inner := net.Listener(ln)
 	if s.ProxyProtocol {
-		inner = &proxyproto.Listener{Listener: ln, ReadHeaderTimeout: 10 * time.Second}
+		// REQUIRE: a connection that does not open with a PROXY header is dropped, so a device that reaches the
+		// relay directly cannot pass the allowlist as the load balancer.
+		inner = &proxyproto.Listener{Listener: ln, ConnPolicy: requireProxyHeader, ReadHeaderTimeout: 10 * time.Second}
 	}
 	return newFilterListener(inner, BuildAllowList(s.AllowedNetworks), func(ip string) {
 		l.store.AddEvent("warn", "smtp.denied", fmt.Sprintf("Connection from %s refused: not in allowed networks", ip), map[string]string{"ip": ip})
 	}, func() { l.conns.Add(1) }), ""
+}
+
+func requireProxyHeader(proxyproto.ConnPolicyOptions) (proxyproto.Policy, error) {
+	return proxyproto.REQUIRE, nil
 }
 
 func (l *Listener) serve(server *smtp.Server, ln net.Listener) {
@@ -268,8 +269,8 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		dst  **int
 	}{
 		{kindRelay, s.RelayEnabled, s.Port, "Plain, STARTTLS", &st.Port},
-		{kindSubmission, s.SubmissionEnabled && hasTLS, l.ports.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
-		{kindSMTPS, s.SMTPSEnabled && hasTLS, l.ports.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
+		{kindSubmission, s.SubmissionEnabled && hasTLS, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
+		{kindSMTPS, s.SMTPSEnabled && hasTLS, l.bind.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
 	} {
 		if !p.on {
 			continue
@@ -295,7 +296,7 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		l.servers = append(l.servers, server)
 		port := ln.Addr().(*net.TCPAddr).Port
 		*p.dst = &port
-		parts = append(parts, fmt.Sprintf("%s (%s)", net.JoinHostPort(s.BindAddress, strconv.Itoa(port)), p.tags))
+		parts = append(parts, fmt.Sprintf("%s (%s)", net.JoinHostPort(l.bind.Host, strconv.Itoa(port)), p.tags))
 	}
 
 	l.conns.Store(0)

@@ -257,6 +257,10 @@ func TestEndToEnd(t *testing.T) {
 		if r := e.call("GET", "/messages", nil); r.Status != 200 {
 			t.Fatalf("page: %d", r.Status)
 		}
+		// The default allowlist leaves out loopback, where the test clients connect from.
+		if r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"allowedNetworks": []string{"127.0.0.0/8"}}}); r.Status != 200 {
+			t.Fatalf("allow loopback: %d", r.Status)
+		}
 	})
 
 	t.Run("no destination → 451", func(t *testing.T) {

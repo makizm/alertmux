@@ -19,6 +19,9 @@ type Config struct {
 	HTTPPort int
 	// SMTPPort is the port the SMTP listener binds inside the container (not editable in the admin UI).
 	SMTPPort int
+	// SMTPHost is the address all three SMTP ports bind (SMTP_HOST, default 0.0.0.0: every interface, IPv4
+	// and IPv6). Not editable in the admin UI.
+	SMTPHost string
 	// SubmissionPort and SMTPSPort are fixed inside the container: 587 (STARTTLS required) and 465 (TLS from
 	// the first byte); the Docker port mapping publishes them. DEV_SUBMISSION_PORT and DEV_SMTPS_PORT move them,
 	// for development and tests only (ports below 1024 may need privileges outside a container). 0, for tests
@@ -124,6 +127,10 @@ func Load() (Config, error) {
 	if httpHost == "" {
 		httpHost = "0.0.0.0"
 	}
+	smtpHost := os.Getenv("SMTP_HOST")
+	if smtpHost == "" {
+		smtpHost = "0.0.0.0"
+	}
 	secretKey, err := loadSecretKey(dataDir)
 	if err != nil {
 		return Config{}, fmt.Errorf("secret key: %w", err)
@@ -133,6 +140,7 @@ func Load() (Config, error) {
 		HTTPHost:       httpHost,
 		HTTPPort:       httpPort,
 		SMTPPort:       smtpPort,
+		SMTPHost:       smtpHost,
 		SubmissionPort: submissionPort,
 		SMTPSPort:      smtpsPort,
 		AdminPassword:  adminPassword,
