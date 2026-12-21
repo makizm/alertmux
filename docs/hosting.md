@@ -29,7 +29,8 @@ retry SMTP on 4xx and connection errors, so a short outage only delays mail.
 ## Securing it
 
 Alertmux is meant to run on a local network, next to the devices that send it mail. It isn't hardened to
-face the internet: there is one admin password, no multi-factor sign-in, and SMTP has no TLS yet.
+face the internet: there is one admin password and no multi-factor sign-in, and TLS on the relay port (25) is
+optional (logins happen only over TLS, on 587 and 465; see [SMTP ports and TLS](#smtp-ports-and-tls)).
 
 - Keep both ports on the local network. Don't publish the SMTP port or the admin UI port to the internet.
 - For access from other networks, use a VPN, or put the admin UI behind a reverse proxy or a web application
@@ -40,9 +41,9 @@ face the internet: there is one admin password, no multi-factor sign-in, and SMT
   proxy handles HTTPS and talks plain HTTP to the relay, also set `HTTPS=off`. Otherwise point the proxy
   at `https://` and leave the relay's HTTPS on.
 - Keep the SMTP allowlist (Settings) as tight as possible, plus network firewall rules or security groups.
-  An empty allowlist without SMTP AUTH is an open relay.
-- Inbound SMTP is plain text for now (no STARTTLS/SMTPS). Use it on trusted networks, a VPN or private link,
-  or a TLS-terminating TCP proxy until TLS support lands.
+  It applies on all three SMTP ports. An empty allowlist makes port 25 an open relay, since it takes no login.
+- Relay users log in only on 587 (after STARTTLS) or 465 (SMTPS), so passwords are always encrypted. Turn on
+  "Require login on 587 and 465" in **Settings → TLS / SSL** to make login mandatory there.
 - Keep the admin UI on HTTPS, the default, so the admin password and destination credentials don't cross
   the network in clear text. Use `HTTPS=off` only behind a reverse proxy that handles HTTPS.
 - Set `SECRET_KEY` explicitly, from a file or secret store (`.env`, `--env-file`, a task definition
@@ -93,6 +94,55 @@ redirected, so the UI is never offered over HTTP.
 **Locked out?** For example, an uploaded certificate your browser refuses to accept. Set
 `HTTPS=self-signed` in `.env` and restart. That overrides the HTTPS page until you remove it again. While
 `HTTPS` is set, the page shows the setting but can't change it.
+
+## SMTP ports and TLS
+
+Alertmux listens on three SMTP ports, each switched in **Settings → TLS / SSL** and all on by default. Changes
+apply right away, without a restart, and each one shows in **Events**. At least one must stay on.
+
+| Port inside the container | For | TLS | Login |
+|---|---|---|---|
+| 25 (`SMTP_PORT`) | Devices that send without a login (relay) | Plain, optional STARTTLS | Not supported, even after STARTTLS |
+| 587 | Devices that log in with a relay user (submission) | STARTTLS required: mail and login get `530 Must issue a STARTTLS command first` before it | Offered after STARTTLS |
+| 465 | Devices that log in and only support "SSL" mode (SMTPS) | TLS from the first byte | Available |
+
+The allowlist of client networks (Settings) applies on all three ports, and so does the PROXY protocol setting.
+"Require login on 587 and 465" (off by default) answers mail without a successful login with `530` on those
+two ports; port 25 never takes logins, so a password never crosses the network in clear text.
+
+- **Certificate.** STARTTLS and SMTPS use the certificate chosen on the **HTTPS** page, the self-signed one or your
+  own, and a change applies to new connections right away. `HTTPS=off` only affects the admin UI: SMTP keeps
+  TLS with that certificate, since a reverse proxy in front of the admin UI doesn't carry SMTP, and the
+  certificate can still be chosen.
+- **Names.** Put the name devices connect to in the certificate's names, so the certificate covers it. Devices
+  that log in have to trust the certificate or skip verification.
+- TLS 1.2 is the minimum, as on the HTTPS port.
+
+### Publishing the ports
+
+Ports aren't set in the UI. Inside the container the relay always listens on 25 (or `SMTP_PORT`), 587 and
+465; you choose which host or load balancer ports reach them.
+
+- **Docker.** Compose publishes 25 (`SMTP_PORT`, the same port inside and out), 587 and 465 by default.
+  `SUBMISSION_HOST_PORT` and `SMTPS_HOST_PORT` change the host side of the last two, for example
+  `SMTPS_HOST_PORT=10465` publishes the container's 465 on the host's 10465. To leave a port unpublished,
+  remove its line from `docker-compose.yml` (and you can switch it off in Settings too).
+- **Cloud load balancers and reverse proxies.** SMTP needs a TCP (layer 4) listener per port, forwarding to
+  the container's 25, 587 and 465: an AWS Network Load Balancer, Azure Container Apps TCP ingress (one
+  `additionalPortMappings` entry per extra port), HAProxy or nginx `stream`. HTTP reverse proxies and HTTP
+  load balancers (nginx `http`, Traefik HTTP routers, an Application Load Balancer, Cloudflare's proxied
+  DNS) can't carry SMTP, even when they front the admin UI.
+- **Don't terminate TLS at the proxy.** Pass 587 and 465 through as plain TCP. STARTTLS happens inside the
+  SMTP conversation, and a proxy that decrypts 465 would hand the relay plain text on a port that expects
+  TLS. The relay presents the certificate from the **HTTPS** page itself.
+- **Keep the real client IP.** Behind a load balancer every connection comes from the proxy's address, so
+  the client-network allowlist would judge the proxy instead of the device, and an allowlist that covers the
+  proxy's subnet turns into an open relay. Turn on PROXY protocol v2 at the load balancer for all three
+  listeners and **Expect PROXY protocol header** in Settings. Connections without the header are still
+  accepted and judged by the address that opened them, so make sure devices can only reach the relay
+  through the proxy.
+- **Health checks.** A TCP check on 25 works. The relay answers SMTP, not HTTP, on its SMTP ports; use
+  `/healthz` on the admin UI port for an HTTP check.
 
 ## Backups
 

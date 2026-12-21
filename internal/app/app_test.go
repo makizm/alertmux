@@ -402,26 +402,21 @@ func TestEndToEnd(t *testing.T) {
 		if r := e.call("POST", "/api/users", map[string]any{"username": "printer", "password": "long-enough-password"}); r.Status != 200 {
 			t.Fatal(r.Status)
 		}
-		if r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"requireAuth": true}}); r.Status != 200 {
+		// Port 25 never takes logins (they go to 587 or 465), even with login required there.
+		if r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"requireLogin": true}}); r.Status != 200 {
 			t.Fatal(r.Status)
 		}
 		waitFor(t, 5*time.Second, func() bool { return a.Listener.Status().Running })
-		if r := e.send(sendOpts{to: []string{"a@contoso.com"}}); r.code != 530 {
-			t.Fatalf("no auth: %+v", r)
-		}
-		if r := e.send(sendOpts{to: []string{"a@contoso.com"}, user: "printer", pass: "wrong-password-xx"}); r.code != 535 {
-			t.Fatalf("wrong pass: %+v", r)
-		}
-		if r := e.send(sendOpts{to: []string{"a@contoso.com"}, user: "printer", pass: "long-enough-password"}); !r.ok {
-			t.Fatalf("auth: %+v", r)
+		if r := e.send(sendOpts{to: []string{"a@contoso.com"}, user: "printer", pass: "long-enough-password"}); r.code != 503 {
+			t.Fatalf("AUTH on port 25: %+v", r)
 		}
 		if r := e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"allowedNetworks": []string{"10.99.0.0/16"}}}); r.Status != 200 {
 			t.Fatal(r.Status)
 		}
-		if r := e.send(sendOpts{to: []string{"a@contoso.com"}, user: "printer", pass: "long-enough-password"}); r.ok || !strings.Contains(r.msg, "not allowed") {
+		if r := e.send(sendOpts{to: []string{"a@contoso.com"}}); r.ok || !strings.Contains(r.msg, "not allowed") {
 			t.Fatalf("blocked: %+v", r)
 		}
-		e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"allowedNetworks": []string{"127.0.0.0/8"}, "requireAuth": false}})
+		e.call("PUT", "/api/settings", map[string]any{"smtp": map[string]any{"allowedNetworks": []string{"127.0.0.0/8"}, "requireLogin": false}})
 	})
 
 	t.Run("invalid settings", func(t *testing.T) {

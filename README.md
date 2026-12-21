@@ -19,7 +19,7 @@ It replaces a Postfix VM and config files with a **web admin UI**:
 - destinations
 - routing rules
 - SMTP listener settings
-- relay users
+- relay users (logins on ports 587 and 465)
 - a live **message log** with per-attempt upstream errors and a retry button
 - a live **event log**, streamed over Server-Sent Events
 
@@ -75,7 +75,7 @@ umask 077 && printf 'ADMIN_PASSWORD=%s\nSECRET_KEY=%s\n' 'a-long-admin-password'
 
 ```bash
 docker run -d --name alertmux --restart unless-stopped --env-file alertmux.env \
-  -p 25:25 -p 8080:8080 -v alertmux-data:/data \
+  -p 25:25 -p 587:587 -p 465:465 -p 8080:8080 -v alertmux-data:/data \
   ghcr.io/makizm/alertmux:0.2
 ```
 
@@ -90,7 +90,9 @@ only inside that container, and you lose it when you remove the container to upg
    Behind a reverse proxy that handles HTTPS, start the container with `HTTPS=off` instead.
 2. Go to **Destinations & routing**, add Microsoft 365 or Google Workspace, then click **Test**.
 3. In **Settings**, set the allowed client networks, the sender policy and the hostname.
-4. Point devices at `<host>:25`, with no TLS and no auth (or a relay user if you require AUTH).
+4. Point devices at `<host>:25` (relay: plain SMTP, STARTTLS optional, no login). Devices that log in with a
+   relay user use `<host>:587` (STARTTLS required) or `<host>:465` (SMTPS). All three ports are on by default
+   and switched in **Settings → TLS / SSL** (see [SMTP ports and TLS](docs/hosting.md#smtp-ports-and-tls)).
 5. Use **Test send** to verify, then watch **Messages**.
 
 **Upgrading.** Settings, credentials and queued mail live in the `/data` volume and are kept, as long as
@@ -118,7 +120,7 @@ docker stop alertmux && docker rm alertmux
 ```
 ```bash
 docker run -d --name alertmux --restart unless-stopped --env-file alertmux.env \
-  -p 25:25 -p 8080:8080 -v alertmux-data:/data \
+  -p 25:25 -p 587:587 -p 465:465 -p 8080:8080 -v alertmux-data:/data \
   ghcr.io/makizm/alertmux:0.2
 ```
 
@@ -141,7 +143,7 @@ Setup guides: [Microsoft Entra / Graph](docs/entra.md) · [Google Workspace](doc
 ## How it works
 
 ```
-device ──SMTP:25──▶ listener ──▶ policy (IP allowlist, AUTH, allowed senders, size)
+device ──SMTP 25/587/465──▶ listener ──▶ policy (IP allowlist, login, allowed senders, size)
                                    │
                                    ▼
                      routing rules → destination(s)  ──▶ SQLite queue + spool (/data)
@@ -159,7 +161,7 @@ device ──SMTP:25──▶ listener ──▶ policy (IP allowlist, AUTH, all
   *Max attempts*. Permanent failures (bad credentials, access denied, 5xx) fail right away.
 - Rejections at SMTP time:
   - `554` client IP not allowed
-  - `530` AUTH required
+  - `530` STARTTLS or login required (port 587 / 465)
   - `550` sender not allowed
   - `552` too large for the routed destination
   - `451` no destination configured (a temporary error, so devices retry after you fix it)
@@ -181,7 +183,8 @@ Environment variables (everything else is set in the UI):
 | `DATA_DIR` | `./data` (`/data` in Docker) | SQLite DB + message spool |
 | `HTTP_PORT` / `HTTP_HOST` | `8080` / `0.0.0.0` | Admin UI |
 | `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
-| `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the HTTPS page's setting, the way back in after a bad uploaded certificate. Unset: HTTPS as set on the HTTPS page (self-signed by default) |
+| `SUBMISSION_HOST_PORT` / `SMTPS_HOST_PORT` | `587` / `465` | docker-compose only: the host ports submission and SMTPS are published on. Inside the container they always listen on 587 and 465 |
+| `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the certificate chosen on the HTTPS page, the way back in after a bad uploaded certificate. Unset: HTTPS with the certificate chosen on the HTTPS page (self-signed by default) |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 
@@ -189,8 +192,7 @@ Logs: system events also go to stdout as JSON lines for your log collector.
 
 ## Current limits
 
-- **Inbound SMTP is plaintext only.** No STARTTLS or SMTPS yet, so SMTP AUTH passwords are sent in clear text. Restrict by
-  network. TLS is next on the roadmap.
+- Relay users log in on 587 or 465 only, never on 25. Ports are set by the Docker port mapping, not in the UI.
 - Microsoft Graph caps messages at about 3 MB raw. Larger messages would need Graph's upload-session flow, or
   offloading attachments to S3 (see the [roadmap](docs/roadmap.md)).
 - Teams and Slack posts list attachment names but don't carry the files.
@@ -204,11 +206,14 @@ Requires Go (version in `go.mod`).
 ```bash
 go test ./...                          # unit + end-to-end tests against mock upstreams
 go run ./cmd/mockupstream 4010 &       # fake Microsoft login + Graph, Teams and Slack
-DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 UI_DIR=./web/public go run ./cmd/alertmux
+DATA_DIR=./data/dev ADMIN_PASSWORD=devpassword123 SMTP_PORT=2525 DEV_SUBMISSION_PORT=2587 DEV_SMTPS_PORT=2465 UI_DIR=./web/public go run ./cmd/alertmux
 go run ./cmd/sendtest -port 2525 -to someone@contoso.com
 go run ./cmd/sendtest -port 2525 -sample rich -name "UPS Rack 4"   # HTML, embedded images, CSV + PDF
 go build -o alertmux ./cmd/alertmux    # single binary, UI included
 ```
+
+`DEV_SUBMISSION_PORT` and `DEV_SMTPS_PORT` move the submission and SMTPS listeners off 587 and 465, for
+development and tests only; containers always use 587 and 465.
 
 The UI files in `web/public` are embedded in the binary at build time. For UI work, set `UI_DIR=./web/public`: the server then reads them from disk on each request, so a browser refresh shows your edits without a restart. Leave `UI_DIR` unset in production.
 

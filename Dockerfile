@@ -20,6 +20,6 @@ COPY --from=build --chown=1000:1000 /out/data /data
 # so port 25 works without root.
 USER 1000:1000
 VOLUME ["/data"]
-EXPOSE 25 8080
+EXPOSE 25 587 465 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/alertmux", "healthcheck"]
 ENTRYPOINT ["/alertmux"]

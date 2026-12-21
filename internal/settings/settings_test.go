@@ -27,3 +27,17 @@ func TestMergeRejectsWrongTypes(t *testing.T) {
 		t.Fatalf("%v %+v", errs, s.SMTP)
 	}
 }
+
+func TestPortSwitches(t *testing.T) {
+	// Keys from unreleased builds (plain, starttls, smtps, requireAuth, requireTlsForAuth) are ignored: the
+	// three ports stay on and login stays optional.
+	s, errs := Merge(Default(25), map[string]any{"smtp": map[string]any{
+		"plain": false, "starttls": false, "smtps": false, "requireAuth": true, "requireTlsForAuth": true}})
+	if len(errs) != 0 || !s.SMTP.RelayEnabled || !s.SMTP.SubmissionEnabled || !s.SMTP.SMTPSEnabled || s.SMTP.RequireLogin {
+		t.Fatalf("stale keys: %+v %v", s.SMTP, errs)
+	}
+	s.SMTP.RelayEnabled, s.SMTP.SubmissionEnabled, s.SMTP.SMTPSEnabled = false, false, false
+	if v := Validate(s); len(v) != 1 {
+		t.Fatalf("all ports off: %v", v)
+	}
+}

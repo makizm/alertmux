@@ -7,8 +7,8 @@ const form = $('#settings');
 function updateHints() {
   const v = readForm(form);
   $('#fixed-box').classList.toggle('hidden', v.sender.mode !== 'fixed');
-  $('#auth-warn').classList.toggle('hidden', !v.smtp.requireAuth);
-  $('#open-warn').classList.toggle('hidden', v.smtp.allowedNetworks.length > 0 || v.smtp.requireAuth);
+  $('#open-warn').classList.toggle('hidden', v.smtp.allowedNetworks.length > 0);
+  $('#smtp-none').classList.toggle('hidden', v.smtp.relayEnabled || v.smtp.submissionEnabled || v.smtp.smtpsEnabled);
 }
 
 form.addEventListener('input', updateHints);
@@ -25,5 +25,6 @@ form.addEventListener('submit', async (e) => {
   }
 });
 
-fillForm(form, await api('GET', '/api/settings'));
+const settings = await api('GET', '/api/settings');
+fillForm(form, settings);
 updateHints();

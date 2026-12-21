@@ -20,9 +20,19 @@ type SMTP struct {
 	Hostname string `json:"hostname"`
 	// AllowedNetworks lists client networks allowed to connect (CIDR or single IP). Empty = any address.
 	AllowedNetworks []string `json:"allowedNetworks"`
-	// RequireAuth requires SMTP AUTH (PLAIN/LOGIN) with a relay user. Without TLS, passwords cross the
-	// network in clear text.
-	RequireAuth bool `json:"requireAuth"`
+	// The three listeners, each switched on its own. The ports inside the container are fixed; the published
+	// ports come from the Docker port mapping. At least one must be on.
+	//
+	// RelayEnabled: port 25 (SMTP_PORT), plain SMTP for devices, STARTTLS optional, never AUTH. The allowlist
+	// decides who may relay.
+	RelayEnabled bool `json:"relayEnabled"`
+	// SubmissionEnabled: port 587, STARTTLS required before MAIL and AUTH; AUTH offered after STARTTLS.
+	SubmissionEnabled bool `json:"submissionEnabled"`
+	// SMTPSEnabled: port 465, TLS from the first byte, AUTH available.
+	SMTPSEnabled bool `json:"smtpsEnabled"`
+	// RequireLogin refuses MAIL without a successful AUTH on 587 and 465. Port 25 never takes logins, so
+	// passwords never cross the network in clear text.
+	RequireLogin bool `json:"requireLogin"`
 	// ProxyProtocol expects a PROXY protocol header (e.g. behind AWS NLB / Spectrum) to learn the real client IP.
 	ProxyProtocol bool `json:"proxyProtocol"`
 	MaxMessageMb  int  `json:"maxMessageMb"`
@@ -76,6 +86,7 @@ func Default(smtpPort int) Settings {
 			Enabled: true, Port: smtpPort, BindAddress: "0.0.0.0", Hostname: "alertmux.local",
 			AllowedNetworks: []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
 			MaxMessageMb:    25, MaxRecipients: 100,
+			RelayEnabled: true, SubmissionEnabled: true, SMTPSEnabled: true,
 		},
 		Sender:    Sender{Mode: "envelope", Allowed: []string{}, RewriteFrom: true},
 		Delivery:  Delivery{MaxAttempts: 8, RetryBaseSeconds: 30, RetryMaxSeconds: 3600, Concurrency: 4},
@@ -186,6 +197,9 @@ func Validate(s Settings) []string {
 	}
 	if s.Sender.Mode == "fixed" && !addressRe.MatchString(s.Sender.FixedAddress) {
 		errs = append(errs, "Fixed sender address is required in fixed mode")
+	}
+	if !s.SMTP.RelayEnabled && !s.SMTP.SubmissionEnabled && !s.SMTP.SMTPSEnabled {
+		errs = append(errs, "Turn on at least one of the relay (25), submission (587) and SMTPS (465) ports")
 	}
 	if strings.TrimSpace(s.SMTP.Hostname) == "" {
 		errs = append(errs, "SMTP hostname is required")
