@@ -197,10 +197,13 @@ const PORT_STATES = {
   listening: ['ok', 'Listening'], failed: ['err', 'Failed'], stopped: ['err', 'Stopped'], disabled: ['', 'Disabled'],
 };
 
+const PORT_ORDER = ['SMTP', 'SMTPS', 'STARTTLS'];
+
 function renderListener(s) {
   const el = $('#listener-status');
   if (!el) return;
-  fill(el, (s.ports ?? []).map((p) => {
+  const ports = [...(s.ports ?? [])].sort((a, b) => PORT_ORDER.indexOf(a.name) - PORT_ORDER.indexOf(b.name));
+  fill(el, ports.map((p) => {
     const [dot, label] = PORT_STATES[p.state] ?? ['', p.state];
     const tip = p.detail || `${label}: ${p.tags}`;
     return h('li', { class: `listener ${p.state}`, tabindex: 0, 'aria-label': `${p.name} port ${p.port}, ${label}. ${p.detail || p.tags}` },
