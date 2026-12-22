@@ -20,6 +20,7 @@ import (
 	"net/netip"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,27 @@ type Status struct {
 	Error          *string `json:"error"`
 	Connections    int64   `json:"connections"`
 	Since          *int64  `json:"since"`
+	// Ports has the state of each of the three listeners, also those that are off.
+	Ports []PortStatus `json:"ports"`
+}
+
+// PortState is what one listener is doing.
+type PortState string
+
+const (
+	PortListening PortState = "listening"
+	PortDisabled  PortState = "disabled"
+	PortFailed    PortState = "failed"
+	PortStopped   PortState = "stopped"
+)
+
+// PortStatus is the state of one listener. Detail is the reason when it isn't listening, for the UI.
+type PortStatus struct {
+	Name   string    `json:"name"`
+	Port   int       `json:"port"`
+	Tags   string    `json:"tags"`
+	State  PortState `json:"state"`
+	Detail string    `json:"detail"`
 }
 
 // NormalizeIP turns an IPv4-mapped IPv6 address into plain IPv4.
@@ -237,10 +259,31 @@ func requireProxyHeader(proxyproto.ConnPolicyOptions) (proxyproto.Policy, error)
 	return proxyproto.REQUIRE, nil
 }
 
-func (l *Listener) serve(server *smtp.Server, ln net.Listener) {
+func (l *Listener) serve(server *smtp.Server, ln net.Listener, name string) {
 	if err := server.Serve(ln); err != nil && !errors.Is(err, smtp.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		l.store.AddEvent("error", "smtp.error", "SMTP server error: "+err.Error(), nil)
+		l.serveFailed(server, name, err)
 	}
+}
+
+// serveFailed marks a listener that stopped by itself as failed, unless a restart has already replaced it.
+func (l *Listener) serveFailed(server *smtp.Server, name string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Contains(l.servers, server) {
+		return
+	}
+	st := l.status
+	st.Ports = slices.Clone(st.Ports) // earlier Status results share the slice
+	st.Running = false
+	for i := range st.Ports {
+		p := &st.Ports[i]
+		if p.Name == name {
+			p.State, p.Detail = PortFailed, "Stopped by an error: "+err.Error()
+		}
+		st.Running = st.Running || p.State == PortListening
+	}
+	l.setStatus(st)
 }
 
 func (l *Listener) newServer(s settings.SMTP, k kind) *smtp.Server {
@@ -263,16 +306,25 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 	var parts, failed []string
 	for _, p := range []struct {
 		k    kind
+		name string
 		on   bool
 		port int
 		tags string // as labelled in Settings
 		dst  **int
 	}{
-		{kindRelay, s.RelayEnabled, s.Port, "Plain, STARTTLS", &st.Port},
-		{kindSubmission, s.SubmissionEnabled && hasTLS, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
-		{kindSMTPS, s.SMTPSEnabled && hasTLS, l.bind.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
+		{kindRelay, "SMTP", s.RelayEnabled, s.Port, "Plain, STARTTLS", &st.Port},
+		{kindSubmission, "Submission", s.SubmissionEnabled, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
+		{kindSMTPS, "SMTPS", s.SMTPSEnabled, l.bind.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
 	} {
+		ps := PortStatus{Name: p.name, Port: p.port, Tags: p.tags}
 		if !p.on {
+			ps.State, ps.Detail = PortDisabled, "Disabled in Settings"
+			st.Ports = append(st.Ports, ps)
+			continue
+		}
+		if p.k != kindRelay && !hasTLS {
+			ps.State, ps.Detail = PortDisabled, "Needs a TLS certificate"
+			st.Ports = append(st.Ports, ps)
 			continue
 		}
 		ln, msg := l.listen(s, p.port)
@@ -282,6 +334,8 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 			if st.Error == nil {
 				st.Error = &msg
 			}
+			ps.State, ps.Detail = PortFailed, msg
+			st.Ports = append(st.Ports, ps)
 			failed = append(failed, fmt.Sprintf("port %d (%s): %s", p.port, p.tags, msg))
 			continue
 		}
@@ -292,10 +346,12 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		case hasTLS:
 			server.TLSConfig = l.tls.SMTPConfig() // offers STARTTLS
 		}
-		go l.serve(server, ln)
 		l.servers = append(l.servers, server)
+		go l.serve(server, ln, p.name)
 		port := ln.Addr().(*net.TCPAddr).Port
 		*p.dst = &port
+		ps.Port, ps.State = port, PortListening
+		st.Ports = append(st.Ports, ps)
 		parts = append(parts, fmt.Sprintf("%s (%s)", net.JoinHostPort(l.bind.Host, strconv.Itoa(port)), p.tags))
 	}
 
@@ -342,6 +398,12 @@ func (l *Listener) stopLocked() {
 	l.servers = nil
 	st := l.status
 	st.Running, st.Since, st.SubmissionPort, st.SMTPSPort = false, nil, nil, nil
+	st.Ports = slices.Clone(st.Ports)
+	for i := range st.Ports {
+		if p := &st.Ports[i]; p.State == PortListening {
+			p.State, p.Detail = PortStopped, "Stopped"
+		}
+	}
 	l.setStatus(st)
 }
 
