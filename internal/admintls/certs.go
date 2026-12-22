@@ -2,15 +2,20 @@ package admintls
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/tls"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -28,6 +33,9 @@ const selfSignedValidity = 397 * 24 * time.Hour
 
 // renewBefore is how long before expiry a self-signed certificate is replaced.
 const renewBefore = 30 * 24 * time.Hour
+
+// maxFile is the largest certificate or key file accepted.
+const maxFile = 256 << 10
 
 // sanNames splits names into DNS names and IP addresses for a certificate. With no names, the certificate
 // covers localhost.
@@ -76,21 +84,17 @@ func generateSelfSigned(names []string, now time.Time) (certPEM, keyPEM string, 
 	if err != nil {
 		return "", "", err
 	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	keyPEM, err = encodeKey(key)
 	if err != nil {
 		return "", "", err
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
-		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})), nil
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), keyPEM, nil
 }
 
 // coversExactly reports whether leaf's SANs are exactly the ones generateSelfSigned would use for names.
 func coversExactly(leaf *x509.Certificate, names []string) bool {
 	dns, ips := sanNames(names)
-	have := slices.Clone(leaf.DNSNames)
-	for _, ip := range leaf.IPAddresses {
-		have = append(have, ip.String())
-	}
+	have := certNames(leaf)
 	want := slices.Clone(dns)
 	for _, ip := range ips {
 		want = append(want, ip.String())
@@ -100,77 +104,289 @@ func coversExactly(leaf *x509.Certificate, names []string) bool {
 	return slices.Equal(have, want)
 }
 
-// loadPair parses a PEM certificate chain and key into a tls.Certificate with its leaf.
-func loadPair(certPEM, keyPEM string) (*tls.Certificate, error) {
-	pair, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
-	if err != nil {
-		return nil, err
+func certNames(leaf *x509.Certificate) []string {
+	out := append([]string{}, leaf.DNSNames...)
+	for _, ip := range leaf.IPAddresses {
+		out = append(out, ip.String())
 	}
-	if pair.Leaf == nil {
-		if pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0]); err != nil {
-			return nil, err
-		}
-	}
-	return &pair, nil
+	return out
 }
 
-// checkUpload validates an uploaded certificate chain and key. Errors block saving; warnings are shown in
-// the UI but don't.
-func checkUpload(certPEM, keyPEM string, names []string, now time.Time) (pair *tls.Certificate, warnings []string, err error) {
-	certPEM, keyPEM = strings.TrimSpace(certPEM), strings.TrimSpace(keyPEM)
-	if certPEM == "" || keyPEM == "" {
-		return nil, nil, userErr("Paste both the certificate and its private key")
+// ---- reading files ----
+
+// parseCertificates reads certificates from a PEM file (which may also hold a private key, returned as is),
+// a DER file with one or more certificates, or a PKCS#7 bundle (.p7b, PEM or DER).
+func parseCertificates(data []byte) (certs []*x509.Certificate, key *pem.Block, err error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, nil, userErr("The certificate file is empty")
 	}
-	if len(certPEM) > 64<<10 || len(keyPEM) > 64<<10 {
-		return nil, nil, userErr("Certificate or key is too large")
+	if len(data) > maxFile {
+		return nil, nil, userErr("The certificate file is too large")
 	}
-	if strings.Contains(keyPEM, "ENCRYPTED") {
-		return nil, nil, userErr("The private key is encrypted. Export it without a passphrase.")
-	}
-	if !strings.Contains(certPEM, "-----BEGIN CERTIFICATE-----") {
-		return nil, nil, userErr("The certificate must be in PEM format (-----BEGIN CERTIFICATE-----)")
-	}
-	if !strings.Contains(keyPEM, "PRIVATE KEY-----") {
-		return nil, nil, userErr("The private key must be in PEM format (-----BEGIN PRIVATE KEY-----)")
-	}
-	pair, err = loadPair(certPEM, keyPEM)
-	if err != nil {
-		if strings.Contains(err.Error(), "invalid ECDSA parameters") {
-			// LibreSSL (macOS's openssl) writes EC keys with the curve spelled out, which Go doesn't accept.
-			return nil, nil, userErr("The EC private key spells out its curve instead of naming it, which macOS's openssl " +
-				"does by default. Make the key again with -pkeyopt ec_param_enc:named_curve added to the openssl command.")
+	if !bytes.Contains(data, []byte("-----BEGIN")) {
+		if certs, err = x509.ParseCertificates(data); err == nil && len(certs) > 0 {
+			return certs, nil, nil
 		}
-		return nil, nil, userErr("Certificate and key don't load: %v", err)
+		if certs, err = parsePKCS7(data); err == nil {
+			return certs, nil, nil
+		}
+		return nil, nil, userErr("Not a certificate file: expected PEM, DER or PKCS#7 (.p7b).")
 	}
-	leaf := pair.Leaf
-	switch k := leaf.PublicKey.(type) {
+	for rest := data; ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			break
+		}
+		switch {
+		case b.Type == "CERTIFICATE" || b.Type == "TRUSTED CERTIFICATE" || b.Type == "X509 CERTIFICATE":
+			c, err := x509.ParseCertificate(b.Bytes)
+			if err != nil {
+				if isExplicitCurve(err) {
+					return nil, nil, explicitCurveErr
+				}
+				return nil, nil, userErr("A certificate in the file doesn't parse: %v", err)
+			}
+			certs = append(certs, c)
+		case b.Type == "PKCS7":
+			more, err := parsePKCS7(b.Bytes)
+			if err != nil {
+				return nil, nil, userErr("The PKCS#7 bundle doesn't parse: %v", err)
+			}
+			certs = append(certs, more...)
+		case strings.HasSuffix(b.Type, "PRIVATE KEY") && key == nil:
+			key = b
+		}
+	}
+	if len(certs) == 0 {
+		return nil, nil, userErr("No certificate found in the file (-----BEGIN CERTIFICATE-----)")
+	}
+	return certs, key, nil
+}
+
+// parsePKCS7 returns the certificates of a PKCS#7 SignedData bundle, as Windows CAs hand them out (.p7b).
+func parsePKCS7(der []byte) ([]*x509.Certificate, error) {
+	var ci struct {
+		Type    asn1.ObjectIdentifier
+		Content asn1.RawValue `asn1:"explicit,tag:0"`
+	}
+	if _, err := asn1.Unmarshal(der, &ci); err != nil {
+		return nil, err
+	}
+	if !ci.Type.Equal(asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}) {
+		return nil, errors.New("not a PKCS#7 SignedData bundle")
+	}
+	var sd asn1.RawValue
+	if _, err := asn1.Unmarshal(ci.Content.Bytes, &sd); err != nil {
+		return nil, err
+	}
+	// SignedData: version, digestAlgorithms, contentInfo, [0] certificates (optional), ...
+	for rest := sd.Bytes; len(rest) > 0; {
+		var el asn1.RawValue
+		var err error
+		if rest, err = asn1.Unmarshal(rest, &el); err != nil {
+			return nil, err
+		}
+		if el.Class == asn1.ClassContextSpecific && el.Tag == 0 {
+			certs, err := x509.ParseCertificates(el.Bytes)
+			if err != nil {
+				return nil, err
+			}
+			if len(certs) == 0 {
+				break
+			}
+			return certs, nil
+		}
+	}
+	return nil, errors.New("the bundle holds no certificates")
+}
+
+var (
+	errNeedPassword = &UserError{Message: "The private key is encrypted: enter its password"}
+	errNotKey       = &UserError{Message: "The private key doesn't load: expected an RSA, EC, Ed25519 or ML-DSA key as PEM or DER"}
+)
+
+// parsePrivateKey reads a private key file: PEM or DER; PKCS#8, PKCS#1 or SEC 1; encrypted with password
+// (PKCS#8 or OpenSSL's legacy PEM encryption) or not.
+func parsePrivateKey(data []byte, password string) (crypto.Signer, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, userErr("The private key file is empty")
+	}
+	if len(data) > maxFile {
+		return nil, userErr("The private key file is too large")
+	}
+	if !bytes.Contains(data, []byte("-----BEGIN")) {
+		if _, ok := parseEncryptedKey(data); ok {
+			return decryptPKCS8(data, password)
+		}
+		return keyFromDER(data)
+	}
+	for rest := data; ; {
+		var b *pem.Block
+		if b, rest = pem.Decode(rest); b == nil {
+			break
+		}
+		if strings.HasSuffix(b.Type, "PRIVATE KEY") {
+			return keyFromBlock(b, password)
+		}
+	}
+	return nil, userErr("No private key found in the key file (-----BEGIN PRIVATE KEY-----)")
+}
+
+func keyFromBlock(b *pem.Block, password string) (crypto.Signer, error) {
+	der := b.Bytes
+	switch {
+	case b.Type == "ENCRYPTED PRIVATE KEY":
+		return decryptPKCS8(der, password)
+	case x509.IsEncryptedPEMBlock(b): //nolint:staticcheck // legacy OpenSSL "Proc-Type: 4,ENCRYPTED" keys are still common
+		if password == "" {
+			return nil, errNeedPassword
+		}
+		d, err := x509.DecryptPEMBlock(b, []byte(password)) //nolint:staticcheck // see above
+		if err != nil || !isSequence(d) {
+			return nil, userErr("Wrong password for the private key")
+		}
+		der = d
+	}
+	return keyFromDER(der)
+}
+
+func decryptPKCS8(der []byte, password string) (crypto.Signer, error) {
+	k, ok := parseEncryptedKey(der)
+	if !ok {
+		return nil, errNotKey
+	}
+	if password == "" {
+		return nil, errNeedPassword
+	}
+	plain, err := k.decrypt(password)
+	if errors.Is(err, errWrongPassword) {
+		return nil, userErr("Wrong password for the private key")
+	}
+	if err != nil {
+		return nil, userErr("The private key is encrypted in a way that isn't supported")
+	}
+	return keyFromDER(plain)
+}
+
+var explicitCurveErr = &UserError{Message: "The EC private key spells out its curve instead of naming it, which macOS's openssl " +
+	"does by default. Make the key again with -pkeyopt ec_param_enc:named_curve added to the openssl command."}
+
+// isExplicitCurveKey reports an EC key, PKCS#8 or SEC1, that spells out its curve, which Go doesn't read. Go's error
+// for one is the same as for a named curve it doesn't know.
+func isExplicitCurveKey(der []byte) bool {
+	var p8 struct {
+		Version int
+		Algo    pkix.AlgorithmIdentifier
+		Key     []byte
+	}
+	if _, err := asn1.Unmarshal(der, &p8); err == nil {
+		return p8.Algo.Algorithm.Equal(oidECPublicKey) && p8.Algo.Parameters.Tag == asn1.TagSequence
+	}
+	var sec1 struct {
+		Version int
+		Key     []byte
+		Params  asn1.RawValue // [0] holding the curve: an OBJECT IDENTIFIER, or a SEQUENCE when spelled out
+	}
+	if _, err := asn1.Unmarshal(der, &sec1); err != nil || sec1.Params.Class != asn1.ClassContextSpecific || sec1.Params.Tag != 0 {
+		return false
+	}
+	var curve asn1.RawValue
+	_, err := asn1.Unmarshal(sec1.Params.Bytes, &curve)
+	return err == nil && curve.Tag == asn1.TagSequence
+}
+
+// isExplicitCurve reports a certificate parse error from an EC key that spells out its curve.
+func isExplicitCurve(err error) bool {
+	return strings.Contains(err.Error(), "ECDSA parameters") || strings.Contains(err.Error(), "named curve")
+}
+
+// keyFromDER reads an unencrypted key.
+func keyFromDER(der []byte) (crypto.Signer, error) {
+	if k, err := x509.ParsePKCS8PrivateKey(der); err == nil {
+		return asSigner(k)
+	}
+	if k, err := x509.ParsePKCS1PrivateKey(der); err == nil {
+		return k, nil
+	}
+	if k, err := x509.ParseECPrivateKey(der); err == nil {
+		return k, nil
+	}
+	if isExplicitCurveKey(der) {
+		return nil, explicitCurveErr
+	}
+	return nil, errNotKey
+}
+
+var oidECPublicKey = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
+
+func asSigner(k any) (crypto.Signer, error) {
+	switch k := k.(type) {
+	case *rsa.PrivateKey:
+		return k, nil
+	case *ecdsa.PrivateKey:
+		return k, nil
+	case ed25519.PrivateKey:
+		return k, nil
+	case *mldsa.PrivateKey:
+		return k, nil
+	}
+	return nil, userErr("Unsupported key type. Use ECDSA, RSA, Ed25519 or ML-DSA.")
+}
+
+// orderChain returns leaf followed by the certificates of others that issue it, in order. Certificates that
+// aren't part of the chain are dropped.
+func orderChain(leaf *x509.Certificate, others []*x509.Certificate) []*x509.Certificate {
+	chain := []*x509.Certificate{leaf}
+	left := slices.Clone(others)
+	for cur := leaf; !isSelfSigned(cur); {
+		i := slices.IndexFunc(left, func(c *x509.Certificate) bool { return cur.CheckSignatureFrom(c) == nil })
+		if i < 0 {
+			break
+		}
+		cur = left[i]
+		chain = append(chain, cur)
+		left = slices.Delete(left, i, i+1)
+	}
+	return chain
+}
+
+// ---- writing ----
+
+func encodeKey(k crypto.Signer) (string, error) {
+	der, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
+}
+
+func encodeCerts(certs []*x509.Certificate) string {
+	var b strings.Builder
+	for _, c := range certs {
+		b.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	}
+	return b.String()
+}
+
+// ---- checks ----
+
+// checkPublicKey refuses key types and sizes that clients reject.
+func checkPublicKey(pub crypto.PublicKey) error {
+	switch k := pub.(type) {
 	case *rsa.PublicKey:
 		if k.N.BitLen() < 2048 {
-			return nil, nil, userErr("RSA keys must be at least 2048 bits (this one is %d)", k.N.BitLen())
+			return userErr("RSA keys must be at least 2048 bits (this one is %d)", k.N.BitLen())
 		}
-	case *ecdsa.PublicKey, ed25519.PublicKey:
+	case *ecdsa.PublicKey, ed25519.PublicKey, *mldsa.PublicKey:
 	default:
-		return nil, nil, userErr("Unsupported key type. Use ECDSA, RSA or Ed25519.")
+		return userErr("Unsupported key type. Use ECDSA, RSA, Ed25519 or ML-DSA.")
 	}
-	if now.After(leaf.NotAfter) {
-		return nil, nil, userErr("The certificate expired on %s", leaf.NotAfter.UTC().Format("2006-01-02"))
-	}
-	if now.Before(leaf.NotBefore) {
-		warnings = append(warnings, fmt.Sprintf("The certificate is only valid from %s", leaf.NotBefore.UTC().Format("2006-01-02 15:04 MST")))
-	}
-	if leaf.NotAfter.Sub(now) < 14*24*time.Hour {
-		warnings = append(warnings, fmt.Sprintf("The certificate expires soon, on %s", leaf.NotAfter.UTC().Format("2006-01-02")))
-	}
-	for _, n := range names {
-		if leaf.VerifyHostname(n) != nil {
-			warnings = append(warnings, fmt.Sprintf("The certificate doesn't cover %s, so browsers will warn there", n))
-		}
-	}
-	selfSigned := isSelfSigned(leaf)
-	if !selfSigned && len(pair.Certificate) == 1 {
-		warnings = append(warnings, "No intermediate CA certificates are included after the server certificate. Some clients may not trust it.")
-	}
-	return pair, warnings, nil
+	return nil
+}
+
+func samePublicKey(a, b crypto.PublicKey) bool {
+	ak, ok := a.(interface{ Equal(crypto.PublicKey) bool })
+	return ok && ak.Equal(b)
 }
 
 // isSelfSigned reports whether c is signed by its own key. CheckSignatureFrom can't tell: it requires the
@@ -179,14 +395,43 @@ func isSelfSigned(c *x509.Certificate) bool {
 	return bytes.Equal(c.RawIssuer, c.RawSubject) && c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) == nil
 }
 
-func keyType(leaf *x509.Certificate) string {
-	switch k := leaf.PublicKey.(type) {
+func keyType(pub crypto.PublicKey) string {
+	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
 		return "ECDSA " + k.Curve.Params().Name
 	case *rsa.PublicKey:
 		return fmt.Sprintf("RSA %d", k.N.BitLen())
 	case ed25519.PublicKey:
 		return "Ed25519"
+	case *mldsa.PublicKey:
+		return k.Parameters().String()
 	}
-	return leaf.PublicKeyAlgorithm.String()
+	return "unknown"
+}
+
+// isPostQuantum reports an ML-DSA key, which only clients that support post-quantum certificates accept.
+func isPostQuantum(pub crypto.PublicKey) bool {
+	_, ok := pub.(*mldsa.PublicKey)
+	return ok
+}
+
+func fingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	h := strings.ToUpper(hex.EncodeToString(sum[:]))
+	parts := make([]string, 0, len(sum))
+	for i := 0; i < len(h); i += 2 {
+		parts = append(parts, h[i:i+2])
+	}
+	return strings.Join(parts, ":")
+}
+
+// displayName is a default name for a certificate: its first host name, or its subject's common name.
+func displayName(c *x509.Certificate) string {
+	if n := certNames(c); len(n) > 0 {
+		return n[0]
+	}
+	if c.Subject.CommonName != "" {
+		return c.Subject.CommonName
+	}
+	return c.Subject.String()
 }

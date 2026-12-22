@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -139,7 +140,13 @@ func TestAdminHTTPS(t *testing.T) {
 	})
 
 	t.Run("self-signed certificate follows the names", func(t *testing.T) {
-		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "self-signed", "names": "relay.lan\n10.0.0.5"})
+		if res, out := e.do("https", "PUT", "/api/settings", map[string]any{"smtp": map[string]any{"hostname": "relay.lan"}}); res.StatusCode != 200 {
+			t.Fatalf("PUT settings: %d %v", res.StatusCode, out)
+		}
+		if e.served("relay.lan").VerifyHostname("relay.lan") != nil {
+			t.Fatal("hostname not applied")
+		}
+		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"https": "self-signed", "smtp": "self-signed", "smtpNames": "relay.lan\n10.0.0.5"})
 		if res.StatusCode != 200 {
 			t.Fatalf("PUT: %d %v", res.StatusCode, out)
 		}
@@ -149,54 +156,132 @@ func TestAdminHTTPS(t *testing.T) {
 		}
 	})
 
-	t.Run("uploaded certificate is validated and served", func(t *testing.T) {
+	upload := func(body map[string]any) (*http.Response, map[string]any) {
+		for _, k := range []string{"cert", "key"} {
+			if v, ok := body[k].(string); ok {
+				body[k] = base64.StdEncoding.EncodeToString([]byte(v))
+			}
+		}
+		return e.do("https", "POST", "/api/certs", body)
+	}
+
+	var webID, mailID string
+	t.Run("uploaded certificates are validated, listed and assigned per service", func(t *testing.T) {
 		certPEM, keyPEM := ecPair(t, "relay.example.com", time.Now().Add(90*24*time.Hour))
 		_, otherKey := ecPair(t, "relay.example.com", time.Now().Add(90*24*time.Hour))
-		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom", "names": []string{"relay.example.com"}, "certPem": certPEM, "keyPem": otherKey})
-		if res.StatusCode != 400 {
+		if res, out := upload(map[string]any{"type": "pair", "cert": certPEM, "key": otherKey}); res.StatusCode != 400 {
 			t.Fatalf("mismatched key accepted: %d %v", res.StatusCode, out)
 		}
 		expired, expiredKey := ecPair(t, "relay.example.com", time.Now().Add(-time.Hour))
-		if res, _ := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom", "certPem": expired, "keyPem": expiredKey}); res.StatusCode != 400 {
+		if res, _ := upload(map[string]any{"type": "pair", "cert": expired, "key": expiredKey}); res.StatusCode != 400 {
 			t.Fatalf("expired certificate accepted: %d", res.StatusCode)
 		}
-		res, out = e.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom", "names": []string{"relay.example.com", "other.example.com"}, "certPem": certPEM, "keyPem": keyPEM})
+		res, out := upload(map[string]any{"type": "pair", "name": "Web", "cert": certPEM, "key": keyPEM})
+		if res.StatusCode != 200 {
+			t.Fatalf("upload: %d %v", res.StatusCode, out)
+		}
+		webID = fmt.Sprint(out["ids"].([]any)[0])
+		mailPEM, mailKey := ecPair(t, "smtp.example.com", time.Now().Add(90*24*time.Hour))
+		_, out = upload(map[string]any{"type": "pair", "name": "Mail", "cert": mailPEM + mailKey})
+		mailID = fmt.Sprint(out["ids"].([]any)[0])
+
+		// Stored, not served until assigned.
+		if got := e.served("relay.example.com").Subject.CommonName; got != "relay.lan" {
+			t.Fatalf("served %q before assigning", got)
+		}
+		res, out = e.do("https", "PUT", "/api/tls", map[string]any{"https": webID, "smtp": mailID, "smtpNames": []string{"smtp.example.com", "other.example.com"}})
 		if res.StatusCode != 200 {
 			t.Fatalf("PUT: %d %v", res.StatusCode, out)
 		}
-		if w, _ := out["warnings"].([]any); len(w) != 1 || !strings.Contains(fmt.Sprint(w[0]), "other.example.com") {
-			t.Fatalf("want a warning for the uncovered name, got %v", out["warnings"])
+		w := fmt.Sprint(out["warnings"])
+		if !strings.Contains(w, "HTTPS: Web doesn't cover relay.lan") || !strings.Contains(w, "SMTP: Mail doesn't cover other.example.com") {
+			t.Fatalf("want warnings for the uncovered names, got %v", w)
 		}
 		if got := e.served("relay.example.com").Subject.CommonName; got != "relay.example.com" {
 			t.Fatalf("served %q", got)
 		}
-		// Saving again without PEM keeps the stored certificate, and the key never comes back from the API.
-		if res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom", "names": []string{"relay.example.com"}}); res.StatusCode != 200 {
-			t.Fatalf("PUT without PEM: %d %v", res.StatusCode, out)
+		if got := a.TLS.SMTPConfig(); got == nil {
+			t.Fatal("no SMTP config")
+		} else if c, _ := got.GetCertificate(nil); c.Leaf.Subject.CommonName != "smtp.example.com" {
+			t.Fatalf("SMTP serves %q", c.Leaf.Subject.CommonName)
 		}
 		_, st := e.do("https", "GET", "/api/tls", nil)
 		if b, _ := json.Marshal(st); strings.Contains(string(b), "PRIVATE KEY") {
 			t.Fatal("status contains the private key")
 		}
-	})
-
-	t.Run("modes other than self-signed and custom are refused", func(t *testing.T) {
-		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "acme", "names": []string{"relay.example.com"}})
-		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "Unknown HTTPS mode") {
-			t.Fatalf("got %d %v", res.StatusCode, out)
+		if n := len(st["certificates"].([]any)); n != 3 {
+			t.Fatalf("%d certificates listed, want 3", n)
 		}
 	})
 
-	t.Run("HTTPS can't be turned off from the page", func(t *testing.T) {
-		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"mode": "off"})
-		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "HTTPS=off") {
+	t.Run("an assigned certificate can't be deleted; switching back works", func(t *testing.T) {
+		if res, _ := e.do("https", "DELETE", "/api/certs/"+webID, nil); res.StatusCode != 400 {
+			t.Fatalf("deleted the assigned certificate: %d", res.StatusCode)
+		}
+		if res, out := e.do("https", "PUT", "/api/tls", map[string]any{"https": "self-signed", "smtp": mailID, "smtpNames": []string{"relay.lan"}}); res.StatusCode != 200 {
+			t.Fatalf("PUT: %d %v", res.StatusCode, out)
+		}
+		if got := e.served("relay.lan").Subject.CommonName; got != "relay.lan" {
+			t.Fatalf("served %q after switching back", got)
+		}
+		if res, _ := e.do("https", "DELETE", "/api/certs/"+webID, nil); res.StatusCode != 200 {
+			t.Fatalf("delete: %d", res.StatusCode)
+		}
+	})
+
+	t.Run("a CSR's key stays until its certificate is uploaded", func(t *testing.T) {
+		res, out := e.do("https", "POST", "/api/certs/csr", map[string]any{"commonName": "csr.example.com", "keyType": "ecdsa-p256"})
+		if res.StatusCode != 200 {
+			t.Fatalf("CSR: %d %v", res.StatusCode, out)
+		}
+		id := fmt.Sprint(out["id"])
+		req, _ := http.NewRequest("GET", fmt.Sprintf("https://127.0.0.1:%d/api/certs/%s/csr", e.port, id), nil)
+		req.Header.Set("cookie", e.cookie)
+		dl, err := e.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(dl.Body)
+		dl.Body.Close()
+		blk, _ := pem.Decode(body)
+		if blk == nil || blk.Type != "CERTIFICATE REQUEST" {
+			t.Fatalf("download: %d %q", dl.StatusCode, body)
+		}
+		csr, _ := x509.ParseCertificateRequest(blk.Bytes)
+		caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		caTmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test CA"}, IsCA: true, BasicConstraintsValid: true,
+			KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(60 * 24 * time.Hour)}
+		caDER, _ := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
+		ca, _ := x509.ParseCertificate(caDER)
+		der, _ := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2), Subject: csr.Subject, DNSNames: csr.DNSNames,
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour)}, ca, csr.PublicKey, caKey)
+		res, out = upload(map[string]any{"type": "signed", "cert": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))})
+		if res.StatusCode != 200 || fmt.Sprint(out["ids"].([]any)[0]) != id {
+			t.Fatalf("signed upload: %d %v", res.StatusCode, out)
+		}
+		if res, out := upload(map[string]any{"type": "ca", "cert": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}))}); res.StatusCode != 200 {
+			t.Fatalf("CA upload: %d %v", res.StatusCode, out)
+		}
+		if res, out := e.do("https", "PUT", "/api/settings", map[string]any{"smtp": map[string]any{"hostname": "csr.example.com"}}); res.StatusCode != 200 {
+			t.Fatalf("PUT settings: %d %v", res.StatusCode, out)
+		}
+		if res, out := e.do("https", "PUT", "/api/tls", map[string]any{"https": id, "smtp": id}); res.StatusCode != 200 || fmt.Sprint(out["warnings"]) != "[]" {
+			t.Fatalf("assign: %d %v", res.StatusCode, out)
+		}
+		if got := e.served("csr.example.com").Subject.CommonName; got != "csr.example.com" {
+			t.Fatalf("served %q", got)
+		}
+	})
+
+	t.Run("unknown certificates are refused", func(t *testing.T) {
+		res, out := e.do("https", "PUT", "/api/tls", map[string]any{"https": "nope", "smtp": "self-signed"})
+		if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["details"]), "choose a certificate") {
 			t.Fatalf("got %d %v", res.StatusCode, out)
 		}
 		if res, _ := e.do("https", "GET", "/healthz", nil); res.StatusCode != 200 {
 			t.Fatalf("HTTPS after refused change: %d", res.StatusCode)
 		}
 	})
-	_ = a
 }
 
 func TestAdminHTTPSUpgrade(t *testing.T) {
@@ -219,15 +304,25 @@ func TestAdminHTTPSUpgrade(t *testing.T) {
 }
 
 func TestAdminHTTPSPinned(t *testing.T) {
-	// HTTPS pins the mode and the HTTPS page can't change it.
+	// HTTPS=self-signed overrides the admin UI's assigned certificate, not SMTP's.
 	_, p := newHTTPSEnv(t, testConfig(t, "self-signed"))
 	p.login("https")
-	res, out := p.do("https", "PUT", "/api/tls", map[string]any{"mode": "custom"})
-	if res.StatusCode != 400 || !strings.Contains(fmt.Sprint(out["error"]), "HTTPS") {
-		t.Fatalf("pinned mode changed: %d %v", res.StatusCode, out)
+	certPEM, keyPEM := ecPair(t, "relay.example.com", time.Now().Add(90*24*time.Hour))
+	res, out := p.do("https", "POST", "/api/certs", map[string]any{"type": "pair",
+		"cert": base64.StdEncoding.EncodeToString([]byte(certPEM + keyPEM))})
+	if res.StatusCode != 200 {
+		t.Fatalf("upload: %d %v", res.StatusCode, out)
+	}
+	id := fmt.Sprint(out["ids"].([]any)[0])
+	if res, out := p.do("https", "PUT", "/api/tls", map[string]any{"https": id, "smtp": id}); res.StatusCode != 200 {
+		t.Fatalf("assign: %d %v", res.StatusCode, out)
+	}
+	// Assigned, but the admin UI keeps the self-signed certificate while HTTPS=self-signed is set.
+	if got := p.served("relay.example.com"); got.Subject.CommonName == "relay.example.com" {
+		t.Fatal("pinned admin UI serves the assigned certificate")
 	}
 	_, st := p.do("https", "GET", "/api/tls", nil)
-	if st["pinnedBy"] != "HTTPS" || st["mode"] != "self-signed" {
+	if st["pinnedBy"] != "HTTPS" || st["pinned"] != "self-signed" || st["servedHttps"] != "self-signed" || st["servedSmtp"] != id {
 		t.Fatalf("status %v", st)
 	}
 }
@@ -244,7 +339,7 @@ func TestAdminHTTPSOffByEnv(t *testing.T) {
 	}
 	p.login("http")
 	_, st := p.do("http", "GET", "/api/tls", nil)
-	if st["pinnedBy"] != "HTTPS" || st["mode"] != "off" || st["certificate"] != nil {
+	if st["pinnedBy"] != "HTTPS" || st["pinned"] != "off" || st["servedHttps"] != "" || st["servedSmtp"] != "self-signed" {
 		t.Fatalf("status %v", st)
 	}
 }

@@ -118,7 +118,7 @@ input[type=text], input[type=password], input[type=number], input[type=email], i
 textarea { min-height: 90px; font-family: var(--mono); font-size: 12.5px; }
 input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .filters input, .filters select { width: auto; min-width: 140px; }
-fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 16px 16px; margin: 0 0 16px; background: var(--surface); }
+fieldset { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 16px 16px; margin: 0 0 16px; background: var(--surface); }
 legend { font-weight: 650; padding: 0 6px; }
 
 button, .btn {
@@ -260,3 +260,18 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .checks.stack { flex-direction: column; }
 textarea.tall { min-height: 160px; }
 .err-text { color: var(--err); }
+
+/* ---- certificates (Settings) ---- */
+.cert-pick { flex-wrap: nowrap; }
+.cert-pick select { flex: 1; min-width: 0; }
+.grow { flex: 1; min-width: 240px; }
+table.certs td { vertical-align: middle; }
+table.certs th, table.certs td { padding: 8px 7px; }
+table.certs td.names { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+table.certs th { white-space: nowrap; }
+table.certs td:first-child { min-width: 120px; }
+table.certs td.acts { white-space: nowrap; text-align: right; }
+table.certs .linkish { background: none; border: none; padding: 0; color: var(--accent); cursor: pointer; font-weight: 550; }
+.cols2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 14px; }
+#upload-dlg, #csr-dlg { width: min(640px, 94vw); }
+dl.kv dd.mono { font-size: 11.5px; }

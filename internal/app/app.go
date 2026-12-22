@@ -90,8 +90,8 @@ func (a *App) Start() (int, error) {
 		return 0, fmt.Errorf("admin UI: %w", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
-	// Each connection is TLS or plain HTTP depending on the HTTPS mode when it arrives, so a change on the
-	// HTTPS page takes effect without a restart.
+	// TLS unless HTTPS=off. The certificate is picked per connection, so assigning another one in Settings
+	// takes effect without a restart.
 	ln = a.TLS.Listener(ln)
 	a.httpLn = ln
 	go func() {

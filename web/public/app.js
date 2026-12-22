@@ -189,7 +189,6 @@ const NAV = [
   ['/events', 'Events'],
   ['/destinations', 'Destinations & routing'],
   ['/settings', 'Settings'],
-  ['/https', 'HTTPS'],
   ['/users', 'Relay users'],
   ['/test', 'Test send'],
 ];

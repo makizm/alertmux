@@ -15,7 +15,7 @@ type SMTP struct {
 	// the port mapping, so changing the in-container port would only break that mapping. The bind address
 	// (SMTP_HOST) is likewise set in the environment only.
 	Port int `json:"-"`
-	// Hostname is used in the SMTP banner and EHLO response.
+	// Hostname is the system's name: where the admin UI is opened, and what the SMTP banner and Received header show.
 	Hostname string `json:"hostname"`
 	// AllowedNetworks lists client networks allowed to connect (CIDR or single IP). Empty refuses every
 	// connection; 0.0.0.0/0 and ::/0 accept any address.
@@ -80,10 +80,13 @@ type Settings struct {
 	Retention Retention `json:"retention"`
 }
 
+// DefaultHostname is a placeholder until a real hostname is set.
+const DefaultHostname = "alertmux.local"
+
 func Default(smtpPort int) Settings {
 	return Settings{
 		SMTP: SMTP{
-			Port: smtpPort, Hostname: "alertmux.local",
+			Port: smtpPort, Hostname: DefaultHostname,
 			AllowedNetworks: []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"},
 			MaxMessageMb:    25, MaxRecipients: 100,
 			RelayEnabled: true, SubmissionEnabled: true, SMTPSEnabled: true,
@@ -202,7 +205,7 @@ func Validate(s Settings) []string {
 		errs = append(errs, "Turn on at least one of the relay (25), submission (587) and SMTPS (465) ports")
 	}
 	if strings.TrimSpace(s.SMTP.Hostname) == "" {
-		errs = append(errs, "SMTP hostname is required")
+		errs = append(errs, "Hostname is required")
 	}
 	return errs
 }

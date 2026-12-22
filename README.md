@@ -63,8 +63,8 @@ docker compose up -d
 ```
 
 Alertmux is meant to run on a local network. A new install serves the admin UI over HTTPS with a
-self-signed certificate, so your browser warns until you trust it. To use your own certificate
-instead, see [HTTPS for the admin UI](docs/hosting.md#https-for-the-admin-ui).
+self-signed certificate, so your browser warns until you trust it. To use your own certificates for
+HTTPS and SMTP, upload them or generate a CSR in Settings; see [Certificates](docs/hosting.md#certificates).
 
 **With plain Docker:** write the settings to an env file first, so the key is saved before the
 container starts and you can pass the same file again when you upgrade:
@@ -185,7 +185,7 @@ Environment variables (everything else is set in the UI):
 | `SMTP_HOST` | `0.0.0.0` | Address all three SMTP ports bind (every interface, IPv4 and IPv6, by default) |
 | `SMTP_PORT` | `25` | SMTP port. docker-compose publishes the same port on the host (the old `SMTP_HOST_PORT` still works and wins when set) |
 | `SUBMISSION_HOST_PORT` / `SMTPS_HOST_PORT` | `587` / `465` | docker-compose only: the host ports submission and SMTPS are published on. Inside the container they always listen on 587 and 465 |
-| `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: ignore the certificate chosen on the HTTPS page, the way back in after a bad uploaded certificate. Unset: HTTPS with the certificate chosen on the HTTPS page (self-signed by default) |
+| `HTTPS` | (unset) | Web admin UI only; SMTP isn't affected. `off`: serve the admin UI over plain HTTP, for running behind a reverse proxy that handles HTTPS. `self-signed`: serve the self-signed certificate whatever is assigned to HTTPS in Settings, the way back in after a bad certificate. Unset: HTTPS with the certificate assigned in Settings → TLS / SSL (self-signed by default) |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For/Proto` from a reverse proxy |
 | `COOKIE_SECURE` | `auto` | `auto` / `always` / `never` |
 
