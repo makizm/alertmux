@@ -64,11 +64,11 @@ const (
 	PortStopped   PortState = "stopped"
 )
 
-// PortStatus is the state of one listener. Detail is the reason when it isn't listening, for the UI.
+// PortStatus is the state of one listener. Detail is why it isn't listening: the error when it failed,
+// otherwise what follows its name in the UI ("is disabled in settings").
 type PortStatus struct {
 	Name   string    `json:"name"`
 	Port   int       `json:"port"`
-	Tags   string    `json:"tags"`
 	State  PortState `json:"state"`
 	Detail string    `json:"detail"`
 }
@@ -279,7 +279,7 @@ func (l *Listener) serveFailed(server *smtp.Server, name string, err error) {
 	for i := range st.Ports {
 		p := &st.Ports[i]
 		if p.Name == name {
-			p.State, p.Detail = PortFailed, "Stopped by an error: "+err.Error()
+			p.State, p.Detail = PortFailed, err.Error()
 		}
 		st.Running = st.Running || p.State == PortListening
 	}
@@ -316,14 +316,14 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		{kindSubmission, "STARTTLS", s.SubmissionEnabled, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
 		{kindSMTPS, "SMTPS", s.SMTPSEnabled, l.bind.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
 	} {
-		ps := PortStatus{Name: p.name, Port: p.port, Tags: p.tags}
+		ps := PortStatus{Name: p.name, Port: p.port}
 		if !p.on {
-			ps.State, ps.Detail = PortDisabled, "Disabled in Settings"
+			ps.State, ps.Detail = PortDisabled, "is disabled in settings"
 			st.Ports = append(st.Ports, ps)
 			continue
 		}
 		if p.k != kindRelay && !hasTLS {
-			ps.State, ps.Detail = PortDisabled, "Needs a TLS certificate"
+			ps.State, ps.Detail = PortDisabled, "needs a TLS certificate"
 			st.Ports = append(st.Ports, ps)
 			continue
 		}
@@ -401,7 +401,7 @@ func (l *Listener) stopLocked() {
 	st.Ports = slices.Clone(st.Ports)
 	for i := range st.Ports {
 		if p := &st.Ports[i]; p.State == PortListening {
-			p.State, p.Detail = PortStopped, "Stopped"
+			p.State, p.Detail = PortStopped, "is stopped"
 		}
 	}
 	l.setStatus(st)
