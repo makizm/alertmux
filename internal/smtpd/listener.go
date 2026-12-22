@@ -313,7 +313,7 @@ func (l *Listener) startLocked(s settings.SMTP, restart bool) {
 		dst  **int
 	}{
 		{kindRelay, "SMTP", s.RelayEnabled, s.Port, "Plain, STARTTLS", &st.Port},
-		{kindSubmission, "Submission", s.SubmissionEnabled, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
+		{kindSubmission, "STARTTLS", s.SubmissionEnabled, l.bind.Submission, "STARTTLS, User Auth", &st.SubmissionPort},
 		{kindSMTPS, "SMTPS", s.SMTPSEnabled, l.bind.SMTPS, "SMTPS, User Auth", &st.SMTPSPort},
 	} {
 		ps := PortStatus{Name: p.name, Port: p.port, Tags: p.tags}
