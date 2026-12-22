@@ -11,28 +11,66 @@
 <body>
   <main>
     <h1>Settings</h1>
-    <form id="settings">
+    <form id="settings" autocomplete="off">
+      <fieldset>
+        <legend>System</legend>
+        <label for="s-host">Hostname</label>
+        <input type="text" autocomplete="off" id="s-host" name="smtp.hostname">
+        <div class="hint">The name this admin UI is opened at, which the default certificate covers. Also shown in the SMTP greeting and the Received header.</div>
+      </fieldset>
+
       <fieldset>
         <legend>SMTP</legend>
-        <label for="s-host">Hostname</label>
-        <input type="text" id="s-host" name="smtp.hostname">
-        <div class="hint">Shown in the SMTP greeting and added to the Received header.</div>
+        <label for="smtp-names">SMTP host names and IP addresses <span class="muted">(optional)</span></label>
+        <textarea autocomplete="off" id="smtp-names" placeholder="One per line, e.g. mail.example.com"></textarea>
+        <div class="hint">What devices use as their mail server, for checking the SMTP certificate. Leave empty when they use the hostname above.</div>
         <label for="s-nets">Allowed client networks</label>
-        <textarea id="s-nets" name="smtp.allowedNetworks" data-type="list" placeholder="One per line, e.g. 192.168.1.0/24"></textarea>
+        <textarea autocomplete="off" id="s-nets" name="smtp.allowedNetworks" data-type="list" placeholder="One per line, e.g. 192.168.1.0/24"></textarea>
         <div class="hint">CIDR ranges or single IPs, one per line. Applies on all three SMTP ports (25, 587, 465). An empty list refuses every connection; <code>0.0.0.0/0</code> accepts any IPv4 address and <code>::/0</code> any IPv6 address.</div>
         <div id="empty-warn" class="callout err hidden">No networks listed: every SMTP connection is refused.</div>
         <div id="open-warn" class="callout err hidden">This list accepts any address, which makes port 25 an open relay: it takes no login, so anyone who can reach it can send mail as your users.</div>
         <p><label class="inline"><input type="checkbox" name="smtp.proxyProtocol"> Require PROXY protocol header</label></p>
         <div class="hint">Enable only behind a load balancer that sends PROXY protocol (e.g. AWS NLB, Cloudflare Spectrum), so the real client IP is used for the allowlist. Connections without the header are dropped.</div>
         <label for="s-size">Max message size (MB)</label>
-        <input type="number" id="s-size" name="smtp.maxMessageMb" min="1" max="150">
+        <input type="number" autocomplete="off" id="s-size" name="smtp.maxMessageMb" min="1" max="150">
         <div class="hint">Microsoft Graph accepts at most ~3 MB per message and Google 25 MB. Larger messages are refused per destination.</div>
         <label for="s-rcpt">Max recipients per message</label>
-        <input type="number" id="s-rcpt" name="smtp.maxRecipients" min="1" max="1000">
+        <input type="number" autocomplete="off" id="s-rcpt" name="smtp.maxRecipients" min="1" max="1000">
+      </fieldset>
+
+      <fieldset id="certificates">
+        <legend>Certificates</legend>
+        <div class="row">
+          <p class="muted grow">Certificates for HTTPS and SMTP, pending certificate requests (CSRs) and trusted CAs. Choose which certificate each service uses under TLS / SSL below; stored certificates stay here, so you can switch back to an earlier one.</p>
+          <button type="button" id="csr-btn">Generate CSR</button>
+          <button type="button" id="upload-btn" class="primary">Upload</button>
+        </div>
+        <div class="table-wrap">
+          <table class="certs">
+            <thead><tr><th>Label</th><th>Type</th><th>Host names</th><th>Expires</th><th>Used by</th><th></th></tr></thead>
+            <tbody id="cert-rows"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="hint">Private keys are kept in <code>DATA_DIR/certs</code>, encrypted with <code>SECRET_KEY</code>, and are never shown or downloaded. Trusted CAs complete the chain served with a certificate that was uploaded without its intermediates.</div>
       </fieldset>
 
       <fieldset>
         <legend>TLS / SSL</legend>
+        <label for="t-https">Web HTTPS certificate</label>
+        <div class="row cert-pick">
+          <select id="t-https" class="cert-select" data-service="https" disabled></select>
+          <button type="button" data-edit="t-https" aria-label="Edit web HTTPS certificate">Edit</button>
+        </div>
+        <div id="pinned-self" class="callout warn hidden">The container was started with <code>HTTPS=self-signed</code>, so the admin UI serves the default certificate whatever is chosen here. Remove that variable and restart to use the certificate chosen here.</div>
+        <div id="pinned-off" class="callout hidden">HTTPS is off because the container was started with <code>HTTPS=off</code>, for running behind a reverse proxy that handles HTTPS. Without one, the admin password and destination credentials cross the network in clear text. The choice here applies once the <code>HTTPS</code> variable is removed.</div>
+        <label for="t-smtp">SMTP certificate</label>
+        <div class="row cert-pick">
+          <select id="t-smtp" class="cert-select" data-service="smtp" disabled></select>
+          <button type="button" data-edit="t-smtp" aria-label="Edit SMTP certificate">Edit</button>
+        </div>
+        <div class="hint">The two can share a certificate or use different ones. Changes apply to new connections without a restart. If a chosen certificate can't be used, the default one stands in.</div>
+        <div id="tls-warnings" class="callout warn hidden"></div>
+
         <label>Ports</label>
         <p><label class="inline"><input type="checkbox" name="smtp.relayEnabled"> <strong>25</strong> <span class="badge">Plain</span> <span class="badge">STARTTLS</span></label></p>
         <div class="hint">Plain SMTP for devices, with optional STARTTLS when the device asks for it. Login not supported.</div>
@@ -43,7 +81,6 @@
         <div id="smtp-none" class="callout err hidden">Turn on at least one port.</div>
         <p><label class="inline"><input type="checkbox" name="smtp.requireLogin"> Require login on 587 and 465</label></p>
         <div class="hint">Mail without a successful login gets <code>530</code> on those two ports. Port 25 never takes logins, so passwords never cross the network in clear text.</div>
-        <div class="hint">STARTTLS and SMTPS use the certificate set on the <a href="/https">HTTPS</a> page.</div>
       </fieldset>
 
       <fieldset>
@@ -56,25 +93,25 @@
         <div class="hint">With Microsoft Graph the sender must be a real mailbox the app is allowed to send as.</div>
         <div id="fixed-box">
           <label for="s-fixed">Fixed sender mailbox</label>
-          <input type="email" id="s-fixed" name="sender.fixedAddress" placeholder="noreply@example.com">
+          <input type="email" autocomplete="off" id="s-fixed" name="sender.fixedAddress" placeholder="noreply@example.com">
           <p><label class="inline"><input type="checkbox" name="sender.rewriteFrom"> Rewrite the From header to this mailbox (original goes to Reply-To)</label></p>
         </div>
         <label for="s-allowed">Allowed MAIL FROM</label>
-        <textarea id="s-allowed" name="sender.allowed" data-type="list" placeholder="scanner@example.com&#10;@example.com"></textarea>
+        <textarea autocomplete="off" id="s-allowed" name="sender.allowed" data-type="list" placeholder="scanner@example.com&#10;@example.com"></textarea>
         <div class="hint">Full addresses or <code>@domain</code>, one per line. Empty = any sender.</div>
       </fieldset>
 
       <fieldset>
         <legend>Delivery &amp; retries</legend>
         <label for="s-att">Max attempts</label>
-        <input type="number" id="s-att" name="delivery.maxAttempts" min="1" max="100">
+        <input type="number" autocomplete="off" id="s-att" name="delivery.maxAttempts" min="1" max="100">
         <label for="s-base">First retry after (seconds)</label>
-        <input type="number" id="s-base" name="delivery.retryBaseSeconds" min="1">
+        <input type="number" autocomplete="off" id="s-base" name="delivery.retryBaseSeconds" min="1">
         <div class="hint">Doubles after each failure, up to the maximum below. Microsoft's Retry-After is honored when given.</div>
         <label for="s-max">Longest retry delay (seconds)</label>
-        <input type="number" id="s-max" name="delivery.retryMaxSeconds" min="1">
+        <input type="number" autocomplete="off" id="s-max" name="delivery.retryMaxSeconds" min="1">
         <label for="s-conc">Parallel deliveries</label>
-        <input type="number" id="s-conc" name="delivery.concurrency" min="1" max="32">
+        <input type="number" autocomplete="off" id="s-conc" name="delivery.concurrency" min="1" max="32">
         <p><label class="inline"><input type="checkbox" name="delivery.checkAddressHeaders"> Check address headers (troubleshooting)</label></p>
         <div class="hint">Microsoft 365 only. Parses From, Sender, Reply-To, To, Cc and Bcc of every message and rejects a malformed one with <code>550 5.6.0</code> naming the header, instead of Microsoft's <code>400 ErrorInvalidRecipients</code>. Leave off unless you are tracking down that error.</div>
       </fieldset>
@@ -82,9 +119,9 @@
       <fieldset>
         <legend>Retention</legend>
         <label for="s-rm">Keep message log (days)</label>
-        <input type="number" id="s-rm" name="retention.messagesDays" min="1">
+        <input type="number" autocomplete="off" id="s-rm" name="retention.messagesDays" min="1">
         <label for="s-re">Keep events (days)</label>
-        <input type="number" id="s-re" name="retention.eventsDays" min="1">
+        <input type="number" autocomplete="off" id="s-re" name="retention.eventsDays" min="1">
         <p><label class="inline"><input type="checkbox" name="retention.deleteBodiesAfterSend"> Delete message contents once delivered (keep only the log entry)</label></p>
       </fieldset>
 
@@ -92,5 +129,97 @@
       <div class="row end"><button type="submit" class="primary">Save settings</button></div>
     </form>
   </main>
+
+  <dialog id="upload-dlg" aria-labelledby="upload-title">
+    <form id="upload-form" method="dialog" autocomplete="off">
+      <header><h2 id="upload-title">Upload certificate</h2><button type="button" class="small" data-close aria-label="Close">✕</button></header>
+      <div class="body">
+        <label>Type</label>
+        <div class="checks stack">
+          <label class="inline"><input type="radio" name="type" value="pair" checked> Certificate and private key (PEM, DER or .p7b; the key may be encrypted)</label>
+          <label class="inline"><input type="radio" name="type" value="signed"> Signed certificate for a CSR generated here</label>
+          <label class="inline"><input type="radio" name="type" value="ca"> Trusted CA certificate (root or intermediate)</label>
+        </div>
+
+        <label for="up-label">Label <span class="muted">(optional)</span></label>
+        <input type="text" autocomplete="off" id="up-label" name="label" maxlength="80" placeholder="e.g. Web 2027">
+        <div class="hint">How it is listed under Certificates. Defaults to its host name.</div>
+
+        <div data-for="signed">
+          <label for="up-csr">Request</label>
+          <select id="up-csr" name="csr"></select>
+        </div>
+        <div data-for="pair signed ca">
+          <label for="up-cert" id="up-cert-label">Certificate file</label>
+          <input type="file" id="up-cert" accept=".pem,.crt,.cer,.der,.p7b,.p7c,.txt">
+          <div class="hint" id="up-cert-hint"></div>
+        </div>
+        <div data-for="pair">
+          <label for="up-key">Private key file</label>
+          <input type="file" id="up-key" accept=".key,.pem,.der,.txt">
+          <div class="hint">Leave empty when the certificate file holds the key too.</div>
+        </div>
+        <div data-for="pair">
+          <label for="up-pass">Key password</label>
+          <input type="password" id="up-pass" name="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
+          <div class="hint">Only for an encrypted key. The key is stored decrypted, then encrypted with <code>SECRET_KEY</code>.</div>
+        </div>
+        <div id="up-error" class="hidden"></div>
+        <div class="row end mt">
+          <button type="button" data-close>Cancel</button>
+          <button type="submit" class="primary" id="up-submit">Upload</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="csr-dlg" aria-labelledby="csr-title">
+    <form id="csr-form" method="dialog" autocomplete="off">
+      <header><h2 id="csr-title">Generate certificate request (CSR)</h2><button type="button" class="small" data-close aria-label="Close">✕</button></header>
+      <div class="body">
+        <p class="muted">A new private key is made and kept here; only the request is downloaded. Send it to your CA, then upload the certificate it returns with <em>Upload › Signed certificate for a CSR generated here</em>.</p>
+        <label for="csr-cn">Common name</label>
+        <input type="text" autocomplete="off" id="csr-cn" name="commonName" required maxlength="64" placeholder="alertmux.example.com">
+        <label for="csr-names">Other host names and IP addresses (SANs)</label>
+        <textarea autocomplete="off" id="csr-names" name="names" data-type="list" placeholder="One per line"></textarea>
+        <div class="hint">The common name is added to these, since clients only check the SANs.</div>
+        <div class="cols2">
+          <div><label for="csr-o">Organization</label><input type="text" autocomplete="off" id="csr-o" name="organization" maxlength="80"></div>
+          <div><label for="csr-ou">Organizational unit</label><input type="text" autocomplete="off" id="csr-ou" name="orgUnit" maxlength="80"></div>
+          <div><label for="csr-l">City / locality</label><input type="text" autocomplete="off" id="csr-l" name="locality" maxlength="80"></div>
+          <div><label for="csr-st">State / province</label><input type="text" autocomplete="off" id="csr-st" name="state" maxlength="80"></div>
+          <div><label for="csr-c">Country (2 letters)</label><input type="text" autocomplete="off" id="csr-c" name="country" maxlength="2" placeholder="US"></div>
+          <div><label for="csr-key">Key</label>
+            <select id="csr-key" name="keyType">
+              <option value="ecdsa-p256">ECDSA P-256 (recommended)</option>
+              <option value="ecdsa-p384">ECDSA P-384</option>
+              <option value="rsa-2048">RSA 2048</option>
+              <option value="rsa-3072">RSA 3072</option>
+              <option value="rsa-4096">RSA 4096</option>
+              <optgroup label="Post-quantum (ML-DSA, FIPS 204)">
+                <option value="mldsa-44">ML-DSA-44</option>
+                <option value="mldsa-65">ML-DSA-65</option>
+                <option value="mldsa-87">ML-DSA-87</option>
+              </optgroup>
+            </select>
+          </div>
+        </div>
+        <label for="csr-label">Label <span class="muted">(optional)</span></label>
+        <input type="text" autocomplete="off" id="csr-label" name="label" maxlength="80" placeholder="e.g. Web 2027">
+        <div class="hint">How it is listed under Certificates. Not part of the request; defaults to the common name.</div>
+        <div id="pq-warn" class="callout warn hidden">ML-DSA certificates are served over TLS 1.3 only, and only to clients that support them, which is still few browsers and mail clients: others can't connect at all. Your CA must also issue ML-DSA certificates. Assign one to a service only if every client of that service supports it.</div>
+        <div id="csr-error" class="hidden"></div>
+        <div class="row end mt">
+          <button type="button" data-close>Cancel</button>
+          <button type="submit" class="primary" id="csr-submit">Generate and download</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="cert-dlg" aria-labelledby="cert-title">
+    <header><h2 id="cert-title">Certificate</h2><button type="button" class="small" data-close aria-label="Close">✕</button></header>
+    <div class="body" id="cert-body"></div>
+  </dialog>
 </body>
 </html>

@@ -340,9 +340,9 @@ func TestSMTPPorts(t *testing.T) {
 		}
 	})
 
-	t.Run("the HTTPS page stays, there is no TLS / SSL page", func(t *testing.T) {
-		if res, _ := e.do("https", "GET", "/https", nil); res.StatusCode != 200 {
-			t.Fatalf("/https: %d", res.StatusCode)
+	t.Run("the HTTPS page moved to Settings, there is no TLS / SSL page", func(t *testing.T) {
+		if res, _ := e.do("https", "GET", "/https", nil); res.StatusCode != 301 || res.Header.Get("location") != "/settings#certificates" {
+			t.Fatalf("/https: %d %s", res.StatusCode, res.Header.Get("location"))
 		}
 		if res, _ := e.do("https", "GET", "/tls", nil); res.StatusCode != 404 {
 			t.Fatalf("/tls: %d, want 404", res.StatusCode)
@@ -367,7 +367,7 @@ func TestSMTPTLSWithHTTPSOff(t *testing.T) {
 	}
 
 	// The certificate can still be chosen with HTTPS=off, for STARTTLS and SMTPS.
-	res, out := p.e.do("http", "PUT", "/api/tls", map[string]any{"mode": "self-signed", "names": []string{"relay.lan"}})
+	res, out := p.e.do("http", "PUT", "/api/tls", map[string]any{"https": "self-signed", "smtp": "self-signed", "smtpNames": []string{"relay.lan"}})
 	if res.StatusCode != 200 {
 		t.Fatalf("PUT /api/tls with HTTPS=off: %d %v", res.StatusCode, out)
 	}

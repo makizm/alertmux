@@ -22,18 +22,18 @@
       <div id="empty" class="empty hidden">No relay users.</div>
     </div>
 
-    <form id="add" class="card mt">
+    <form id="add" class="card mt" autocomplete="off">
       <h2>Add user</h2>
       <label for="u-name">Username</label>
       <input type="text" id="u-name" name="username" required autocomplete="off">
       <label for="u-pass">Password</label>
       <div class="row">
-        <input type="text" id="u-pass" name="password" required minlength="12" autocomplete="off">
+        <input type="text" id="u-pass" name="password" required minlength="12" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore>
         <button type="button" id="gen" class="small">Generate</button>
       </div>
       <div class="hint">At least 12 characters. Copy it now: it is stored hashed and can't be shown again.</div>
       <label for="u-note">Note</label>
-      <input type="text" id="u-note" name="note" placeholder="e.g. 2nd floor printer">
+      <input type="text" id="u-note" name="note" autocomplete="off" placeholder="e.g. 2nd floor printer">
       <div id="error" class="hidden"></div>
       <div class="row end"><button type="submit" class="primary">Add user</button></div>
     </form>

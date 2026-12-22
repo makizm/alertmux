@@ -170,6 +170,7 @@ func NewMessageID() string {
 
 type Store struct {
 	DB          *sql.DB
+	dataDir     string
 	spoolDir    string
 	box         *secrets.Box
 	defaultPort int
@@ -196,10 +197,16 @@ func Open(dataDir string, box *secrets.Box, defaultSMTPPort int, b *bus.Bus) (*S
 		db.Close()
 		return nil, fmt.Errorf("database schema: %w", err)
 	}
-	return &Store{DB: db, spoolDir: spool, box: box, defaultPort: defaultSMTPPort, bus: b}, nil
+	return &Store{DB: db, dataDir: dataDir, spoolDir: spool, box: box, defaultPort: defaultSMTPPort, bus: b}, nil
 }
 
 func (s *Store) Close() error { return s.DB.Close() }
+
+// DataDir is DATA_DIR, for packages that keep files of their own next to the database.
+func (s *Store) DataDir() string { return s.dataDir }
+
+// Box encrypts with SECRET_KEY, for secrets kept outside the database (see SetKV).
+func (s *Store) Box() *secrets.Box { return s.box }
 
 func (s *Store) publish(typ string, data any) {
 	if s.bus != nil {

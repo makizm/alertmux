@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -269,33 +270,102 @@ func apiRoutes(rt *Router, d Deps) {
 		}
 		s.AddEvent("info", "settings.changed", "Settings updated", map[string]string{"ip": c.IP})
 		d.Listener.Apply(next.SMTP)
+		if next.SMTP.Hostname != current.SMTP.Hostname {
+			d.TLS.HostnameChanged()
+		}
 		return next, nil
 	})
 
-	// ---- HTTPS for the admin UI ----
+	// ---- certificates and TLS ----
+	tlsErr := func(err error) error {
+		var ue *admintls.UserError
+		if errors.As(err, &ue) {
+			return httpErr(400, ue.Message, ue.Details)
+		}
+		return err
+	}
 	rt.Handle("GET", "/api/tls", func(c *Ctx) (any, error) { return d.TLS.Status(), nil })
 	rt.Handle("PUT", "/api/tls", func(c *Ctx) (any, error) {
 		body, err := c.JSON()
 		if err != nil {
 			return nil, err
 		}
-		// PEM text isn't trimmed to a length here: admintls checks its size.
-		certPEM, _ := body["certPem"].(string)
-		keyPEM, _ := body["keyPem"].(string)
-		u := admintls.Update{Settings: admintls.Settings{
-			Mode:  str(body["mode"], 20),
-			Names: strList(body["names"]),
-		}, CertPEM: certPEM, KeyPEM: keyPEM}
-		warnings, err := d.TLS.Apply(u)
-		var ue *admintls.UserError
-		if errors.As(err, &ue) {
-			return nil, httpErr(400, ue.Message, ue.Details)
-		} else if err != nil {
-			return nil, err
+		warnings, err := d.TLS.Assign(admintls.Settings{
+			HTTPS:     str(body["https"], 40),
+			SMTP:      str(body["smtp"], 40),
+			SMTPNames: strList(body["smtpNames"]),
+		})
+		if err != nil {
+			return nil, tlsErr(err)
 		}
 		st := d.TLS.Status()
-		s.AddEvent("info", "tls.changed", "Certificate set to "+st.CertMode+" (admin UI, STARTTLS and SMTPS)", map[string]string{"ip": c.IP})
+		s.AddEvent("info", "tls.changed", "TLS certificates assigned: HTTPS "+certName(st, st.HTTPS)+", SMTP "+certName(st, st.SMTP),
+			map[string]string{"ip": c.IP})
 		return map[string]any{"status": st, "warnings": append([]string{}, warnings...)}, nil
+	})
+	rt.Handle("POST", "/api/certs", func(c *Ctx) (any, error) {
+		body, err := c.JSON()
+		if err != nil {
+			return nil, err
+		}
+		file := func(k string) ([]byte, error) {
+			v, _ := body[k].(string)
+			b, err := base64.StdEncoding.DecodeString(v)
+			if err != nil {
+				return nil, httpErr(400, "The file couldn't be read")
+			}
+			return b, nil
+		}
+		u := admintls.Upload{Type: str(body["type"], 20), Name: str(body["name"], 200), CSR: str(body["csr"], 40)}
+		u.Password, _ = body["password"].(string)
+		if u.Cert, err = file("cert"); err != nil {
+			return nil, err
+		}
+		if u.Key, err = file("key"); err != nil {
+			return nil, err
+		}
+		ids, warnings, err := d.TLS.Upload(u)
+		if err != nil {
+			return nil, tlsErr(err)
+		}
+		return map[string]any{"ids": ids, "status": d.TLS.Status(), "warnings": append([]string{}, warnings...)}, nil
+	})
+	rt.Handle("POST", "/api/certs/csr", func(c *Ctx) (any, error) {
+		body, err := c.JSON()
+		if err != nil {
+			return nil, err
+		}
+		id, err := d.TLS.CreateCSR(admintls.CSRRequest{
+			Name: str(body["name"], 200), CommonName: str(body["commonName"], 200), Names: strList(body["names"]),
+			Organization: str(body["organization"], 200), OrgUnit: str(body["orgUnit"], 200),
+			Locality: str(body["locality"], 200), State: str(body["state"], 200), Country: str(body["country"], 10),
+			KeyType: str(body["keyType"], 20),
+		})
+		if err != nil {
+			return nil, tlsErr(err)
+		}
+		return map[string]any{"id": id, "status": d.TLS.Status()}, nil
+	})
+	rt.Handle("GET", "/api/certs/:id/:part", func(c *Ctx) (any, error) {
+		name, data, err := d.TLS.Download(c.Params["id"], c.Params["part"])
+		if err != nil {
+			return nil, httpErr(404, "Not found")
+		}
+		h := c.W.Header()
+		h.Set("content-type", "application/x-pem-file")
+		h.Set("content-disposition", fmt.Sprintf("attachment; filename=%q", name))
+		h.Set("cache-control", "no-store")
+		_, _ = c.W.Write(data)
+		c.Wrote = true
+		return nil, nil
+	})
+	rt.Handle("DELETE", "/api/certs/:id", func(c *Ctx) (any, error) {
+		name, err := d.TLS.Delete(c.Params["id"])
+		if err != nil {
+			return nil, tlsErr(err)
+		}
+		s.AddEvent("info", "tls.cert_deleted", "Certificate "+name+" deleted", map[string]string{"ip": c.IP})
+		return d.TLS.Status(), nil
 	})
 
 	// ---- destinations ----
@@ -769,4 +839,14 @@ func anyList(l []string) []any {
 		out[i] = v
 	}
 	return out
+}
+
+// certName is the name of a stored certificate, for events.
+func certName(st admintls.Status, id string) string {
+	for _, c := range st.Certificates {
+		if c.ID == id {
+			return c.Name
+		}
+	}
+	return id
 }

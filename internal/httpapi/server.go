@@ -155,6 +155,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
+	if p == "/https" || p == "/https.html" {
+		// The HTTPS page moved to Certificates and TLS / SSL on the Settings page.
+		http.Redirect(w, r, "/settings#certificates", http.StatusMovedPermanently)
+		return
+	}
 	s.static.serve(w, r)
 }
 

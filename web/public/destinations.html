@@ -46,7 +46,7 @@
   </main>
 
   <dialog id="edit" aria-labelledby="edit-title">
-    <form id="dest-form" method="dialog">
+    <form id="dest-form" method="dialog" autocomplete="off">
       <header>
         <h2 id="edit-title">Destination</h2>
         <button type="button" class="small" data-close aria-label="Close">✕</button>
@@ -80,7 +80,7 @@
           </div>
           <div data-when="config.authMethod=secret">
             <label for="d-secret">Client secret</label>
-            <input type="password" id="d-secret" name="secrets.clientSecret" autocomplete="new-password" data-secret>
+            <input type="password" id="d-secret" name="secrets.clientSecret" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-secret>
           </div>
           <div data-when="config.authMethod=certificate">
             <label for="d-cert">Certificate (PEM)</label>
@@ -130,7 +130,7 @@
               <label for="d-user">Username</label>
               <input type="text" id="d-user" name="config.username" placeholder="relay@example.com">
               <label for="d-pass">App password</label>
-              <input type="password" id="d-pass" name="secrets.password" autocomplete="new-password" data-secret>
+              <input type="password" id="d-pass" name="secrets.password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-secret>
             </div>
           </div>
           <div data-when="config.mode=xoauth2">
@@ -157,14 +157,14 @@
           </div>
           <div data-when="config.method=webhook">
             <label for="d-slack-url">Incoming webhook URL</label>
-            <input type="password" id="d-slack-url" name="secrets.webhookUrl" autocomplete="off" data-secret placeholder="https://hooks.slack.com/services/…">
+            <input type="password" id="d-slack-url" name="secrets.webhookUrl" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-secret placeholder="https://hooks.slack.com/services/…">
             <div class="hint">One webhook posts to one channel, chosen when the webhook is created in your Slack app.</div>
           </div>
           <div data-when="config.method=bot">
             <label for="d-slack-api">Slack workspace type</label>
             <select id="d-slack-api" name="config.apiBaseUrl"></select>
             <label for="d-slack-token">Bot token</label>
-            <input type="password" id="d-slack-token" name="secrets.botToken" autocomplete="off" data-secret placeholder="xoxb-…">
+            <input type="password" id="d-slack-token" name="secrets.botToken" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore data-secret placeholder="xoxb-…">
             <div class="hint">Needs the <code>chat:write</code> scope, and the bot must be invited to the channel (<code>/invite @YourBot</code>).</div>
             <label for="d-slack-channel">Channel</label>
             <input type="text" id="d-slack-channel" name="config.channel" placeholder="C0123ABCDEF or #alerts">

@@ -34,9 +34,9 @@ type Config struct {
 	// (directly or via X-Forwarded-Proto), "always" or "never".
 	CookieSecure string
 	TrustProxy   bool
-	// HTTPS, when set, overrides the HTTPS page: "off" serves the admin UI over plain HTTP, for running
-	// behind a reverse proxy that handles HTTPS; "self-signed" is the way back in after a bad uploaded
-	// certificate. Unset, the admin UI is served over HTTPS as set on that page.
+	// HTTPS, when set, overrides the admin UI's certificate assigned in Settings: "off" serves the admin UI
+	// over plain HTTP, for running behind a reverse proxy that handles HTTPS; "self-signed" is the way back in
+	// after a bad certificate. Unset, the admin UI is served over HTTPS with the assigned certificate.
 	HTTPS string
 	// UIDir, when set, serves the admin UI from this directory, read on every request, instead of the copy
 	// embedded in the binary. For UI development: edits show up on a browser refresh.
@@ -121,7 +121,7 @@ func Load() (Config, error) {
 	}
 	httpsEnv := os.Getenv("HTTPS")
 	if httpsEnv != "" && httpsEnv != "off" && httpsEnv != "self-signed" {
-		return Config{}, errors.New("HTTPS (admin UI) must be off or self-signed, or unset to serve HTTPS as set on the HTTPS page")
+		return Config{}, errors.New("HTTPS (admin UI) must be off or self-signed, or unset to serve HTTPS with the certificate assigned in Settings")
 	}
 	httpHost := os.Getenv("HTTP_HOST")
 	if httpHost == "" {
