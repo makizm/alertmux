@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/smtp"
 	"strings"
 	"testing"
@@ -412,4 +413,44 @@ func TestSMTPTLSWithHTTPSOff(t *testing.T) {
 	if state, _ := c.TLSConnectionState(); state.PeerCertificates[0].VerifyHostname("relay.lan") != nil {
 		t.Fatalf("STARTTLS certificate names %v", state.PeerCertificates[0].DNSNames)
 	}
+}
+
+// A restart with an admin page open: the page gets the current status when its live updates connect, and the
+// SMTP ports are free at once, not only when Shutdown has given up on the open stream.
+func TestStopWithOpenStream(t *testing.T) {
+	p := newPortsEnv(t, "off")
+	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/api/stream", p.e.port), nil)
+	req.Header.Set("cookie", p.e.cookie)
+	res, err := p.e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	sc := bufio.NewScanner(res.Body)
+	next := func() string {
+		for sc.Scan() {
+			if typ, ok := strings.CutPrefix(sc.Text(), "event: "); ok && sc.Scan() {
+				return typ + " " + sc.Text()
+			}
+		}
+		return ""
+	}
+	if ev := next(); !strings.HasPrefix(ev, "status ") || !strings.Contains(ev, `"state":"listening"`) {
+		t.Fatalf("first event %q, want the current status", ev)
+	}
+
+	ports := []int{p.relay(), p.submission(), p.smtps()}
+	stopped := make(chan struct{})
+	go func() { p.a.Stop(); close(stopped) }()
+	waitFor(t, 2*time.Second, func() bool { return closed(ports[0]) && closed(ports[1]) && closed(ports[2]) })
+	select {
+	case <-stopped:
+		t.Fatal("the stream didn't hold up Stop, so this doesn't test the order")
+	default:
+	}
+	if ev := next(); !strings.HasPrefix(ev, "status ") || !strings.Contains(ev, `"state":"stopped"`) {
+		t.Fatalf("event on stop %q, want the stopped status", ev)
+	}
+	res.Body.Close()
+	<-stopped
 }

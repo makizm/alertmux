@@ -113,9 +113,10 @@ func (a *App) Start() (int, error) {
 func (a *App) Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// First, as Shutdown waits for open admin pages (live updates) and a new process may need the SMTP ports.
+	a.Listener.Stop()
 	_ = a.HTTP.Shutdown(ctx)
 	_ = a.HTTP.Close()
-	a.Listener.Stop()
 	a.Relay.Stop()
 	_ = a.Store.Close()
 }
