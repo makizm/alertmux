@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/smtp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/makizm/alertmux/internal/smtpd"
 	"github.com/makizm/alertmux/internal/store"
 )
 
@@ -309,7 +311,7 @@ func TestSMTPPorts(t *testing.T) {
 
 	t.Run("each switch closes and reopens its port", func(t *testing.T) {
 		p.t = t
-		for _, sw := range []struct {
+		for i, sw := range []struct {
 			key  string
 			port func() int
 		}{{"relayEnabled", p.relay}, {"submissionEnabled", p.submission}, {"smtpsEnabled", p.smtps}} {
@@ -317,6 +319,15 @@ func TestSMTPPorts(t *testing.T) {
 			p.mustSet(map[string]any{sw.key: false})
 			if !closed(port) {
 				t.Fatalf("%s off: port %d still listening", sw.key, port)
+			}
+			for j, ps := range a.Listener.Status().Ports {
+				want := smtpd.PortListening
+				if j == i {
+					want = smtpd.PortDisabled
+				}
+				if ps.State != want || (ps.Detail != "") != (j == i) {
+					t.Fatalf("%s off: port status %+v, want %s", sw.key, ps, want)
+				}
 			}
 			p.mustSet(map[string]any{sw.key: true})
 			if closed(sw.port()) {
@@ -326,6 +337,30 @@ func TestSMTPPorts(t *testing.T) {
 		events, _ := a.Store.ListEvents(store.EventFilter{Q: "Submission port (587) turned off", Limit: 5})
 		if len(events) != 1 {
 			t.Fatalf("switch events: %v", events)
+		}
+	})
+
+	t.Run("a port in use is reported on its own", func(t *testing.T) {
+		busy, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer busy.Close()
+		port := busy.Addr().(*net.TCPAddr).Port
+		l := smtpd.New(a.Store, a.Relay, nil, a.TLS, smtpd.Bind{Host: "127.0.0.1", Submission: port})
+		defer l.Stop()
+		s := a.Store.GetSettings().SMTP
+		s.Port = 0
+		l.Apply(s)
+		st := l.Status()
+		if !st.Running || len(st.Ports) != 3 {
+			t.Fatalf("status %+v", st)
+		}
+		if st.Ports[0].State != smtpd.PortListening || st.Ports[2].State != smtpd.PortListening {
+			t.Fatalf("other ports %+v", st.Ports)
+		}
+		if ps := st.Ports[1]; ps.State != smtpd.PortFailed || ps.Port != port || !strings.Contains(ps.Detail, "already in use") {
+			t.Fatalf("busy port %+v", ps)
 		}
 	})
 
@@ -378,4 +413,44 @@ func TestSMTPTLSWithHTTPSOff(t *testing.T) {
 	if state, _ := c.TLSConnectionState(); state.PeerCertificates[0].VerifyHostname("relay.lan") != nil {
 		t.Fatalf("STARTTLS certificate names %v", state.PeerCertificates[0].DNSNames)
 	}
+}
+
+// A restart with an admin page open: the page gets the current status when its live updates connect, and the
+// SMTP ports are free at once, not only when Shutdown has given up on the open stream.
+func TestStopWithOpenStream(t *testing.T) {
+	p := newPortsEnv(t, "off")
+	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/api/stream", p.e.port), nil)
+	req.Header.Set("cookie", p.e.cookie)
+	res, err := p.e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	sc := bufio.NewScanner(res.Body)
+	next := func() string {
+		for sc.Scan() {
+			if typ, ok := strings.CutPrefix(sc.Text(), "event: "); ok && sc.Scan() {
+				return typ + " " + sc.Text()
+			}
+		}
+		return ""
+	}
+	if ev := next(); !strings.HasPrefix(ev, "status ") || !strings.Contains(ev, `"state":"listening"`) {
+		t.Fatalf("first event %q, want the current status", ev)
+	}
+
+	ports := []int{p.relay(), p.submission(), p.smtps()}
+	stopped := make(chan struct{})
+	go func() { p.a.Stop(); close(stopped) }()
+	waitFor(t, 2*time.Second, func() bool { return closed(ports[0]) && closed(ports[1]) && closed(ports[2]) })
+	select {
+	case <-stopped:
+		t.Fatal("the stream didn't hold up Stop, so this doesn't test the order")
+	default:
+	}
+	if ev := next(); !strings.HasPrefix(ev, "status ") || !strings.Contains(ev, `"state":"stopped"`) {
+		t.Fatalf("event on stop %q, want the stopped status", ev)
+	}
+	res.Body.Close()
+	<-stopped
 }

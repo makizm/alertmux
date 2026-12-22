@@ -210,6 +210,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flusher.Flush()
+	// The current status first: a page that reconnects after a restart would keep showing the old one.
+	if want["status"] && !write("status", s.deps.Listener.Status(), 0) {
+		return
+	}
 
 	lastID := r.Header.Get("last-event-id")
 	if lastID == "" {

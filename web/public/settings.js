@@ -1,4 +1,4 @@
-import { $, $$, api, fill, fillForm, h, layout, readForm, showError, toast } from './app.js';
+import { $, $$, api, fill, fillForm, h, layout, readForm, refreshListener, showError, toast } from './app.js';
 
 layout();
 
@@ -288,6 +288,7 @@ form.addEventListener('submit', async (e) => {
   showWarnings([], '');
   try {
     const saved = await api('PUT', '/api/settings', readForm(form));
+    refreshListener();
     fillForm(form, saved);
     updateHints();
     const out = await api('PUT', '/api/tls', {

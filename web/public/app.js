@@ -193,21 +193,26 @@ const NAV = [
   ['/test', 'Test send'],
 ];
 
-function listening(s) {
-  const out = [];
-  if (s.port && !s.error) out.push(`:${s.port}`);
-  if (s.submissionPort) out.push(`:${s.submissionPort}`);
-  if (s.smtpsPort) out.push(`:${s.smtpsPort}`);
-  return out.join(', ');
-}
+const PORT_DOTS = { listening: 'ok', failed: 'err', stopped: 'err' };
+
+const PORT_ORDER = ['SMTP', 'SMTPS', 'STARTTLS'];
 
 function renderListener(s) {
   const el = $('#listener-status');
   if (!el) return;
-  fill(el,
-    h('span', { class: `dot ${s.running ? 'ok' : 'err'}` }),
-    s.running ? `SMTP listening on ${listening(s)}` : `SMTP stopped${s.error ? ': ' + s.error : ''}`,
-  );
+  const ports = [...(s.ports ?? [])].sort((a, b) => PORT_ORDER.indexOf(a.name) - PORT_ORDER.indexOf(b.name));
+  fill(el, ports.map((p) => {
+    const id = `${p.name}/${p.port}`;
+    const tip = p.state === 'failed' ? `${id} failed: ${p.detail}` : `${id} ${p.detail || 'is healthy'}`;
+    return h('li', { class: `listener ${p.state}`, tabindex: 0, 'aria-label': tip },
+      h('span', { class: `dot ${PORT_DOTS[p.state] ?? ''}` }), h('span', { class: 'port' }, `:${p.port}`), p.name,
+      h('span', { class: 'tip', 'aria-hidden': 'true' }, tip));
+  }));
+}
+
+/** Reload the listener list in the sidebar, for pages without a live stream. */
+export async function refreshListener() {
+  try { renderListener((await api('GET', '/api/status')).listener); } catch { /* keep the last known state */ }
 }
 
 export function layout() {
@@ -216,13 +221,13 @@ export function layout() {
     h('div', { class: 'brand' }, h('img', { src: '/logo.svg', alt: '', width: 28, height: 28 }), 'Alertmux'),
     NAV.map(([href, label]) => h('a', { href, class: path === href ? 'active' : '' }, label)),
     h('div', { class: 'foot' },
-      h('div', { id: 'listener-status' }, '…'),
+      h('ul', { id: 'listener-status', 'aria-label': 'SMTP listeners' }),
       h('div', { id: 'live-row', class: 'hidden' }, h('span', { id: 'live-dot', class: 'dot' }), 'Live updates'),
-      h('button', { class: 'small', onclick: async () => { await api('POST', '/api/logout'); location.href = '/login'; } }, 'Sign out'),
     ),
+    h('button', { class: 'signout', onclick: async () => { await api('POST', '/api/logout'); location.href = '/login'; } }, 'Sign out'),
   );
   document.body.prepend(nav);
-  api('GET', '/api/status').then((s) => renderListener(s.listener)).catch(() => {});
+  refreshListener();
   // Passive: updates the sidebar only on pages that already have a stream open.
   live('status', renderListener);
   setLiveDot(source ? 'connecting' : 'off');
